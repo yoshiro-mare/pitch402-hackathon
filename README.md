@@ -2,6 +2,12 @@
 
 **Paid playlist pitching that an AI agent can complete on its own, with no human in the loop.**
 
+> **v2:** a payment now buys a **refundable review**, not a guaranteed placement. USDC is held in the
+> [PitchEscrow](https://sepolia.basescan.org/address/0x3511608cf001a4391c70aa8454b81193247fdaA0) contract
+> and released to the curator only when the track is verified on their playlist within 72 hours;
+> otherwise the artist is refunded. What changed and why: [CHANGELOG.md](CHANGELOG.md). Design:
+> [docs/ESCROW.md](docs/ESCROW.md).
+
 A curator opens a playlist with 100 numbered spots. An artist — or the agent working on their behalf —
 buys a spot with USDC over [x402](https://x402.org), the HTTP 402 payment protocol, on Base Sepolia or
 HashKey Chain Testnet. Buying a spot places the track on the curator's own Spotify playlist.

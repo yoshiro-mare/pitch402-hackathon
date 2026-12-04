@@ -28,8 +28,13 @@ export async function GET(req: NextRequest) {
 
 Agent-native paid playlist pitching on Base + x402 + Spotify.
 
-A curator opens a ${SPOTS_PER_CYCLE}-spot playlist. An artist or agent buys a numbered spot with USDC
-via x402. Buying a spot places the track on the curator's own Spotify playlist.
+A curator opens a ${SPOTS_PER_CYCLE}-spot playlist. An artist or agent pays for a review of a
+numbered spot with USDC via x402. The money is held in the PitchEscrow contract
+on Base Sepolia. The curator is paid only if they accept and the track is
+verified on their own Spotify playlist within 72 hours. Otherwise the artist is
+refunded in full, to the wallet that paid.
+
+You pay for a review, not a guaranteed placement. The curator decides.
 
 ## Prices (USDC, per cycle, editable by the curator)
 
@@ -58,13 +63,16 @@ network. Settlement is verified on Base Sepolia only.
 - GET ${base}/api/v1/playlists/{id}/quote?spot=N
 - GET ${base}/api/v1/playlists/{id}/quote?next=1
 - POST ${base}/api/v1/playlists/{id}/spots/{n}   (x402 gated)
-- GET ${base}/api/v1/receipts/{id}
-- POST ${base}/api/v1/receipts/{id}/place        (retry a failed Spotify write, free)
+- GET ${base}/api/v1/submissions/{id}            (status, deadline, escrow transactions)
+- POST ${base}/api/v1/submissions/{id}/verify    (anyone: release escrow if the track is on the playlist)
+- GET ${base}/api/v1/receipts/{id}               (v1 alias of submissions)
 - GET ${base}/.well-known/agent.json
 
-Curator only, once per cycle:
+Curator only (Authorization: Bearer <curator token>):
 
-- GET ${base}/api/v1/curator/spotify/connect?playlist={id}
+- POST ${base}/api/v1/submissions/{id}/accept    (adds the track, verifies, releases escrow)
+- POST ${base}/api/v1/submissions/{id}/reject    (refunds the artist onchain)
+- GET ${base}/api/v1/curator/spotify/connect?playlist={id}   (once)
 
 ## Agent skill
 
@@ -84,24 +92,29 @@ GET ${base}/api/v1/playlists/demo/quote?next=1
 
 The response carries next_action.url — POST to it to buy the quoted spot.
 
-## What buying does
+## What paying does
 
-Paying for spot N adds your track to the curator's own Spotify playlist and
-returns a receipt. The receipt's "spotify" block reports what actually
-happened:
+Paying for spot N opens a review and holds the spot. The response is a
+submission. Its "status" moves through:
 
-- status "placed"  — the track is on the playlist, at "position" (zero-based,
-                     and not the same number as the spot)
-- status "failed"  — payment succeeded, the Spotify write did not. The spot is
-                     yours and held. POST the "retry_url" to try again.
-- status "skipped" — no curator playlist is connected to this cycle yet, so
-                     there was nothing to write to.
+- "pending_review" — paid and held in escrow; the curator has not decided
+- "accepted"       — the curator said yes; escrow releases once the track is
+                     verified on their playlist
+- "placed"         — verified on the playlist; escrow released to the curator
+- "rejected"       — the curator said no; you were refunded onchain
+- "expired"        — no verified placement by "deadline"; you were refunded
+
+The "escrow" block names the contract, the review_id and every transaction.
+After the deadline anyone can call refund(review_id) on the contract, so your
+refund never depends on Pitch402 being up.
 
 You never need a Spotify account. Only the curator authorizes Spotify, once.
 
 ## Payment
 
-x402. Base Sepolia (eip155:84532) settles through https://x402.org/facilitator.
+x402. Base Sepolia (eip155:84532). You pay the escrow contract directly; the
+payment-required response names it as payTo. Pitch402 settles the signed
+payment itself, using x402's facilitator code.
 HashKey Chain Testnet (eip155:133) is advertised for network coverage, but no
 facilitator is confirmed for it, so payments there cannot settle yet — use the
 demo payment header on that network, or pay on Base Sepolia.
@@ -116,6 +129,7 @@ USDC has 6 decimals.
   playlist-attributed plays. Any future estimate comes from curator-uploaded
   Spotify for Artists data and is labeled Estimate.
 - No guaranteed algorithmic streams.
+- No guaranteed placement. A payment buys a review; a rejection is refunded.
 `
 
   return new Response(body, {

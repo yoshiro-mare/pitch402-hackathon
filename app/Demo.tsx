@@ -42,6 +42,10 @@ type Quote = {
 type Receipt = {
   receipt_id: string
   receipt_url: string
+  status: string
+  status_note: string
+  deadline: string | null
+  escrow: { contract: string | null; open_tx_url: string | null; close_tx_url: string | null }
   spot: number
   term: string
   amount_paid: string
@@ -305,7 +309,7 @@ export default function Demo({ selectedSpot }: { selectedSpot?: number }) {
             const fresh = await fetch(data.receipt_url).then((r) => (r.ok ? r.json() : null))
             if (fresh) {
               setReceipt(fresh)
-              if (fresh.payment?.reference) setTx(fresh.payment.reference)
+              if (fresh.payment?.transaction) setTx(fresh.payment.transaction)
             }
           } catch {
             // The receipt we already have is still correct about the purchase.
@@ -367,8 +371,9 @@ export default function Demo({ selectedSpot }: { selectedSpot?: number }) {
         <h1 style={S.h1}>Live console</h1>
         <p style={S.sub}>
           The same API an agent calls, with a browser wallet in front of it. A curator opens a
-          100-spot playlist. An artist or agent buys a numbered spot with USDC over
-          x402 — on Base Sepolia or HashKey Chain Testnet. Cheaper spots sit lower in the list.
+          100-spot playlist. An artist or agent pays USDC over x402 for a refundable review of a
+          numbered spot. The money waits in an onchain escrow: the curator is paid only if the track
+          lands on their playlist within 72 hours, otherwise it goes back. Cheaper spots sit lower.
         </p>
       </header>
 
@@ -380,7 +385,7 @@ export default function Demo({ selectedSpot }: { selectedSpot?: number }) {
       </section>
 
       <section style={S.card}>
-        <h2 style={S.h2}>Buy a spot</h2>
+        <h2 style={S.h2}>Pitch a track</h2>
 
         <div style={S.netRow}>
           <span style={S.netLabel}>Pay on</span>
@@ -535,20 +540,16 @@ export default function Demo({ selectedSpot }: { selectedSpot?: number }) {
 
         {receipt && (
           <div style={S.paid}>
-            <strong>Paid — spot {receipt.spot} is yours</strong>
+            <strong>Paid — spot {receipt.spot} is in review, USDC held in escrow</strong>
             <dl style={S.dl}>
               <Row k="Amount" v={`${receipt.amount_paid} ${receipt.currency} (${receipt.term})`} />
               <Row k="Track" v={receipt.track ? `${receipt.track.name} — ${receipt.track.artist}` : receipt.track_uri} />
               <Row k="Network" v={receipt.payment.network_name} />
               <Row k="Settled" v={receipt.payment.settled ? 'yes, onchain' : 'confirming…'} />
-              <Row
-                k="Spotify"
-                v={
-                  receipt.spotify.status === 'placed'
-                    ? `on the playlist at position ${receipt.spotify.position}`
-                    : `${receipt.spotify.status}: ${receipt.spotify.error ?? receipt.spotify.reason ?? ''}`
-                }
-              />
+              <Row k="Status" v={receipt.status_note} />
+              {receipt.deadline && (
+                <Row k="Deadline" v={`${new Date(receipt.deadline).toLocaleString()} — refunded if not placed by then`} />
+              )}
             </dl>
             {tx && (
               <p style={S.fine}>
@@ -560,16 +561,20 @@ export default function Demo({ selectedSpot }: { selectedSpot?: number }) {
               </p>
             )}
             <p style={S.fine}>
-              <a href={receipt.receipt_url} target="_blank" rel="noreferrer">Receipt</a>
+              <a href={receipt.receipt_url} target="_blank" rel="noreferrer">Submission</a>
+              {receipt.escrow?.open_tx_url && (
+                <>
+                  {' · '}
+                  <a href={receipt.escrow.open_tx_url} target="_blank" rel="noreferrer">Escrow opened ↗</a>
+                </>
+              )}
               {receipt.spotify.playlist_url && (
                 <>
                   {' · '}
                   <a href={receipt.spotify.playlist_url} target="_blank" rel="noreferrer">Open the playlist</a>
                 </>
               )}
-              {receipt.spotify.status === 'failed' && receipt.spotify.retry_url && (
-                <> · the spot is paid for and held; the placement can be retried</>
-              )}
+
             </p>
           </div>
         )}

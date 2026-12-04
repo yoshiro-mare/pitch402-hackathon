@@ -324,6 +324,8 @@ export function serializeSubmission(base: string, receipt: Receipt, playlist: Pl
     submission_id: receipt.id,
     receipt_id: receipt.id,
     submission_url: `${base}/api/v1/submissions/${receipt.id}`,
+    /** v1 name, kept for clients that read receipt_url */
+    receipt_url: `${base}/api/v1/submissions/${receipt.id}`,
     status: receipt.status,
     status_note: STATUS_NOTE[receipt.status],
     status_reason: receipt.statusReason,

@@ -172,11 +172,11 @@ export default function Landing({ onPickSpot }: { onPickSpot?: (spot: number) =>
             Pitching
           </h1>
           <p style={{ margin: '30px 0 0', fontSize: 'clamp(16px,1.5vw,19px)', lineHeight: 1.5, color: MUTED_2, maxWidth: '30em' }}>
-            Pitch402 turns “please put my song on your playlist” into something an agent can buy in seconds.
+            Pitch402 turns “please put my song on your playlist” into a paid, refundable review an agent can submit in seconds.
           </p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 36 }}>
             <a className="btn-accent" href="#console">
-              Buy a slot — from {cheapest} USDC
+              Pitch a track — from {cheapest} USDC
             </a>
             <a className="btn-ghost" href="#rails">
               How the rail works
@@ -264,8 +264,8 @@ export default function Landing({ onPickSpot }: { onPickSpot?: (spot: number) =>
           />
           <Rail
             n="02"
-            title="Instant slot"
-            body="Payment and placement are one request. The track lands on the curator’s own playlist at the spot that was bought, in spot order, however the sales arrive."
+            title="Escrowed review"
+            body="Payment opens a review, not a guaranteed placement. The USDC waits in an onchain escrow: the curator is paid only once the track is verified on their own playlist, and a rejection or a missed 72-hour deadline refunds the artist in full."
             figure={<SlotFigure />}
           />
           <Rail
@@ -292,7 +292,7 @@ export default function Landing({ onPickSpot }: { onPickSpot?: (spot: number) =>
           <Image src="/demo-playlist.jpg" alt="The Pitch402 Demo Cycle playlist on Spotify" width={1280} height={662} style={{ display: 'block', width: '100%', height: 'auto' }} />
         </a>
         <p style={{ margin: '18px 0 0', font: `12px ${MONO}`, lineHeight: 1.7, color: MUTED, maxWidth: '44em' }}>
-          The curator’s own playlist. Spots are sold by position and paid in USDC over x402 — a paid spot is inserted after every lower-numbered spot already placed, so the order holds however the sales arrive.
+          The curator’s own playlist. Reviews are paid by position in USDC over x402 — an accepted track is inserted after every lower-numbered spot already placed, so the order holds however the reviews arrive.
         </p>
       </section>
 

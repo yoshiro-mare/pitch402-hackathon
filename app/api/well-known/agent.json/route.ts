@@ -1,5 +1,5 @@
 import { type NextRequest } from 'next/server'
-import { DEFAULT_NETWORK, SPOTS_PER_CYCLE, USDC_DECIMALS } from '@/config/pitch402.config'
+import { DEFAULT_NETWORK, SPOTS_PER_CYCLE, USDC_DECIMALS, ESCROW_ADDRESS, REVIEW_WINDOW_HOURS } from '@/config/pitch402.config'
 import { baseUrl, json } from '@/lib/http'
 import { publicTerms, storageBackend } from '@/lib/store'
 import { networkSummaries } from '@/lib/networks'
@@ -29,6 +29,13 @@ export async function GET(req: NextRequest) {
       networks: networkSummaries(),
       note: 'Settlement is live on base-sepolia only. Other networks are advertised for coverage; a buy selecting one returns 402 settlement_unavailable_on_network.',
     },
+    review: {
+      model: 'refundable_review',
+      window_hours: REVIEW_WINDOW_HOURS,
+      escrow_contract: ESCROW_ADDRESS,
+      escrow_chain: 'eip155:84532',
+      note: 'Payment buys a review, not a guaranteed placement. USDC is held in escrow and released to the curator only when the track is verified on their playlist before the deadline; otherwise it is refunded to the paying wallet. After the deadline anyone can call refund(review_id) on the contract.',
+    },
     pricing: {
       currency: 'USDC',
       spots_per_cycle: SPOTS_PER_CYCLE,
@@ -53,24 +60,33 @@ export async function GET(req: NextRequest) {
         method: 'POST',
         path: '/api/v1/playlists/{id}/spots/{n}',
         description:
-          'Buy a spot. x402 gated. On payment the track is added to the curator-owned Spotify playlist and the response reports where it landed.',
+          'Pay for a review of a spot. x402 gated; payTo is the escrow contract. Returns a submission in pending_review with its deadline.',
       },
       {
         method: 'GET',
-        path: '/api/v1/receipts/{id}',
-        description: 'Receipt for a paid spot, including its Spotify placement.',
+        path: '/api/v1/submissions/{id}',
+        description: 'Submission status, deadline, and every escrow transaction. /api/v1/receipts/{id} is a v1 alias.',
       },
       {
         method: 'POST',
-        path: '/api/v1/receipts/{id}/place',
-        description:
-          'Retry the Spotify write for a spot that was paid for but not placed. Free — the spot is already bought.',
+        path: '/api/v1/submissions/{id}/verify',
+        description: 'Anyone. Reads the curator playlist and releases the escrow if the track is on it.',
+      },
+      {
+        method: 'POST',
+        path: '/api/v1/submissions/{id}/accept',
+        description: 'Curator only (Bearer token). Adds the track to the playlist, verifies it, releases the escrow.',
+      },
+      {
+        method: 'POST',
+        path: '/api/v1/submissions/{id}/reject',
+        description: 'Curator only (Bearer token). Refunds the artist onchain and frees the spot.',
       },
       {
         method: 'GET',
         path: '/api/v1/curator/spotify/connect?playlist={id}',
         description:
-          'Curator only, once per cycle. Authorizes Pitch402 to write to their own Spotify playlist. Artists and agents never authorize Spotify.',
+          'Curator only, once. Authorizes Pitch402 to add accepted tracks to their own Spotify playlist and to read it back for verification. Artists and agents never authorize Spotify.',
       },
     ],
     getting_started: {
@@ -81,8 +97,8 @@ export async function GET(req: NextRequest) {
     honesty: [
       'Settlement is verified on Base Sepolia only. HashKey Chain Testnet is listed for network coverage; no facilitator is confirmed for it.',
       'Curator-owned playlists only. Never Spotify editorial playlists.',
-      'A spot is only placed on Spotify once a curator has connected a playlist. Until then a sale is recorded and the receipt says the placement was skipped.',
-      'A placement is reported only when Spotify confirms the write. A failed write is reported as failed, never as placed.',
+      'Payment buys a review, never a guaranteed placement. Rejected and expired reviews are refunded in full onchain.',
+      'The curator is paid only after Pitch402 reads the track back from their playlist. Never on our own record of having added it.',
       'No stream counts or royalty figures. The Spotify Web API does not expose playlist-attributed plays.',
       'No guaranteed algorithmic streams.',
       storageBackend() === 'memory'

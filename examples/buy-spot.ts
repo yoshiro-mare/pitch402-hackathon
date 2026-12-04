@@ -82,17 +82,10 @@ async function main() {
     process.exit(1)
   }
 
-  console.log(`Bought spot ${body.spot} — ${body.amount_paid} ${body.currency}`)
-  console.log(`  receipt  ${body.receipt_url}`)
-
-  const placed = body.spotify ?? {}
-  if (placed.status === 'placed') {
-    console.log(`  spotify  position ${placed.position} — ${placed.playlist_url}`)
-  } else {
-    // A paid spot whose Spotify write failed is still yours, and retryable.
-    console.log(`  spotify  ${placed.status}: ${placed.error ?? placed.reason}`)
-    if (placed.retry_url) console.log(`           retry: POST ${placed.retry_url}`)
-  }
+  console.log(`Submitted spot ${body.spot} for review — ${body.amount_paid} ${body.currency} held in escrow`)
+  console.log(`  status    ${body.status}: ${body.status_note}`)
+  console.log(`  deadline  ${body.deadline} (refunded to ${body.payer} if not verified by then)`)
+  console.log(`  track it  ${body.submission_url}`)
 
   // Settlement completes after the response, so the hash arrives in a header.
   const header = res.headers.get('payment-response')

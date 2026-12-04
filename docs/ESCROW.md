@@ -15,11 +15,14 @@ Decisions (2026-12-03):
 |---|---|
 | What the payment buys | A refundable review. Curator paid only on accept + verified placement |
 | Curator deadline | 72 hours, then automatic refund |
-| Who adds the track | The curator, by hand in Spotify. Pitch402 verifies the public playlist |
+| How placement is verified | The curator connects Spotify once. On accept, Pitch402 adds the track, then reads the playlist back before releasing escrow |
 
-The last choice means curators no longer need to connect Spotify. That removes Spotify's developer-mode
-cap on authorized users from the critical path. Verification reads the public playlist with an app token
-(client credentials), which needs no curator authorization.
+The original plan was for curators to add tracks by hand and for Pitch402 to check the public playlist with
+an app token, so curators would never log in. A live test on 2026-12-03 ruled that out: Spotify returns no
+track list to an app token (`401 Valid user authentication required`) and `403 Forbidden` to a user reading
+someone else's playlist. Only the playlist's owner can read its tracks, so verification needs the curator's
+own connection. The cost is Spotify's development-mode cap on connected accounts until the app gets
+extended access.
 
 ## Deployment
 
@@ -43,8 +46,8 @@ artist/agent                 Pitch402 server                PitchEscrow (Base Se
 curator: accept or reject         |                                 |
   reject ------------------------>| reject(id) -------------------->|  Refunded -> artist
   accept ------------------------>| status accepted, waits for track|
-curator adds track in Spotify     |                                 |
-  POST /submissions/:id/verify -->| reads public playlist           |
+  accept also adds the track      | via the curator's Spotify login |
+  POST /submissions/:id/verify -->| reads the curator's playlist    |
                                   | track present: release(id) ---->|  Released -> curator
 deadline passes, still Pending    | cron, or anyone onchain:        |
                                   | refund(id) -------------------->|  Refunded -> artist
@@ -61,6 +64,14 @@ deadline passes, still Pending    | cron, or anyone onchain:        |
 | `expired` | Deadline passed without a verified placement, artist refunded | Freed |
 
 The price snapshot rule is unchanged: the amount is fixed at payment and never repriced.
+
+## Settlement
+
+Pitch402 runs its own x402 facilitator (`X402_FACILITATOR=self`, [lib/facilitator.ts](../lib/facilitator.ts))
+using x402's facilitator code and the operator wallet to pay gas. On 2026-12-03 the public x402.org
+facilitator's Base Sepolia gas wallet held about 0.0000001 ETH and every settlement through it failed with
+`gas required exceeds allowance`. Submitting a buyer's signed `transferWithAuthorization` is not privileged:
+the signature fixes payer, payee and amount, so the submitter cannot change the payment.
 
 ## Trust model
 
@@ -83,11 +94,15 @@ The price snapshot rule is unchanged: the amount is fixed at payment and never r
 | `POST /api/v1/submissions/:id/accept` | New. Curator only |
 | `POST /api/v1/submissions/:id/reject` | New. Curator only. Refunds onchain |
 | `POST /api/v1/submissions/:id/verify` | New. Checks the public playlist and releases escrow if the track is there. Anyone may call it |
-| `POST /api/v1/cron/expire` | New. Refunds expired submissions. Also callable onchain by anyone |
+| `GET /api/v1/cron/reviews` | New. Re-opens escrow for stranded payments and refunds expired reviews. Refunds are also callable onchain by anyone |
 | `GET /api/v1/receipts/:id` | Kept as an alias of the submission while clients migrate |
 
-Curator authentication arrives properly in step 2. Until then, accept and reject take a per-playlist
-curator token.
+Curator authentication arrives properly in step 2. Until then, accept and reject take one curator token
+(`PITCH402_CURATOR_TOKEN`) sent as `Authorization: Bearer <token>`, and reviews pay out to
+`PITCH402_CURATOR_WALLET` unless the playlist row has its own `curator_wallet`.
+
+The cron endpoint is `GET /api/v1/cron/reviews` (Vercel Cron, daily on the Hobby plan). Reading a
+submission past its deadline also refunds it, so refunds do not wait for the cron.
 
 ## Not in this step
 

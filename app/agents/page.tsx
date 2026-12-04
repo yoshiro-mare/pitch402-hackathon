@@ -37,7 +37,8 @@ export default function AgentsPage() {
         <h1 style={S.h1}>Pitch402 for agents</h1>
         <p style={S.lede}>
           A curator opens a {SPOTS_PER_CYCLE}-spot Spotify playlist. You buy a numbered spot with
-          USDC over x402, and the track goes on the playlist. Lower spot numbers cost more.
+          USDC over x402 for a refundable review. The money is held in escrow until the curator accepts
+          and the track is verified on their playlist; otherwise it comes back. Lower spot numbers cost more.
         </p>
       </header>
 
@@ -46,11 +47,14 @@ export default function AgentsPage() {
         <p style={S.calloutP}>
           There is no signup, no API key, and no onboarding. You bring a wallet that can sign an
           EIP-712 message and hold USDC. Pitch402 never takes custody of your funds, never sees your
-          keys, and does not know who you are. Pay the 402 and the spot is yours.
+          keys, and does not know who you are. Pay the 402 and your track is in review. The USDC sits in
+          an onchain escrow, and if the curator declines or lets the 72-hour deadline pass, it returns to
+          the wallet that paid.
         </p>
         <p style={S.calloutP}>
           You also never touch Spotify. Only the curator authorizes Spotify, once, over their own
-          playlist. Your track is placed on your behalf.
+          playlist. If they accept, Pitch402 adds your track and checks it is really there before the
+          curator is paid.
         </p>
       </section>
 
@@ -118,7 +122,8 @@ export default function AgentsPage() {
             With no payment attached this answers <strong>HTTP 402</strong> with x402 payment
             requirements in the <Code>payment-required</Code> header and a readable quote in the
             body. Sign it, retry with the payment attached, and you get <strong>201</strong> and a
-            receipt.
+            submission in <Code>pending_review</Code>, with its deadline and escrow transaction. Poll{' '}
+            <Code>GET /api/v1/submissions/:id</Code> for the curator&rsquo;s decision.
           </p>
         </Step>
       </section>
@@ -147,7 +152,7 @@ const res = await client.fetch(
     body: JSON.stringify({ track_uri: 'spotify:track:<id>' }),
   },
 )
-const receipt = await res.json()`}</pre>
+const submission = await res.json() // status: pending_review`}</pre>
         <p style={S.p}>
           A complete runnable version is in the repo at <Code>examples/buy-spot.ts</Code> — a plain
           private key, no SDK of ours, no credentials from us. That is the whole integration.
@@ -282,13 +287,13 @@ export BUYER_PRIVATE_KEY=0x…        # funded with Base Sepolia USDC`}</pre>
             from a curator uploading their own Spotify for Artists data.
           </li>
           <li>
-            <strong>No guaranteed outcome.</strong> You are buying a numbered position on a playlist
-            for a term. That is all it is.
+            <strong>No guaranteed placement.</strong> You are paying for a review. The curator
+            decides, and a rejection is refunded in full. An accepted track gets a numbered position on
+            a playlist for a term. That is all it is.
           </li>
           <li>
-            A paid spot whose Spotify write fails stays yours — the receipt says{' '}
-            <Code>failed</Code> with Spotify&rsquo;s own error, and{' '}
-            <Code>POST /api/v1/receipts/:id/place</Code> retries it for free.
+            Your refund does not depend on us. After the deadline anyone can call{' '}
+            <Code>refund(review_id)</Code> on the escrow contract, and the submission names both.
           </li>
         </ul>
       </section>

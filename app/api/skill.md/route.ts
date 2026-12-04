@@ -24,13 +24,17 @@ export async function GET(req: NextRequest) {
 
   const body = `---
 name: pitch402-buy
-description: Buy a numbered spot on a curator's Spotify playlist with USDC over x402. Use when asked to pitch a song to a playlist, buy a playlist spot, or place a track on Pitch402. Requires a wallet with USDC on Base Sepolia.
+description: Pitch a song to a curator's Spotify playlist by paying for a refundable review with USDC over x402. Use when asked to pitch a song to a playlist, submit a track to a curator, or buy a Pitch402 spot. Requires a wallet with USDC on Base Sepolia.
 ---
 
-# Buying a Pitch402 playlist spot
+# Pitching a track on Pitch402
 
-Pitch402 sells numbered positions on a curator-owned Spotify playlist. Paying for
-a spot places the track on that playlist. Lower spot numbers cost more.
+Pitch402 sells reviews for numbered positions on a curator-owned Spotify
+playlist. Lower spot numbers cost more. **Paying buys a review, not a
+placement.** The USDC is held in the PitchEscrow contract. The curator is paid
+only if they accept the track and it is verified on their playlist within 72
+hours. A rejection, or no verified placement by the deadline, refunds the
+wallet that paid, in full.
 
 There is **no account, no API key and no signup**. The only requirement is a
 wallet that can sign EIP-712 and holds USDC on Base Sepolia. No ETH is needed —
@@ -65,9 +69,10 @@ Body: {"track_uri": "spotify:track:<id>"}
 \`\`\`
 
 With no payment attached this returns **HTTP 402** with x402 payment
-requirements in the \`payment-required\` header. Sign an EIP-3009
-\`transferWithAuthorization\` and retry with the \`X-PAYMENT\` header. You get 201
-and a receipt.
+requirements in the \`payment-required\` header. Its \`payTo\` is the escrow
+contract. Sign an EIP-3009 \`transferWithAuthorization\` and retry with the
+payment header. You get 201 and a **submission** in status \`pending_review\`,
+with a \`deadline\` and an \`escrow\` block naming the contract and review id.
 
 - network: \`eip155:84532\` (Base Sepolia)
 - asset: \`0x036CbD53842c5426634e7929541eC2318f3dCF7e\` (USDC, 6 decimals)
@@ -98,7 +103,25 @@ const res = await wrapFetchWithPayment(fetch, client)(
 \`\`\`
 
 The settlement transaction hash is in the \`payment-response\` header on the way
-back, not in the JSON body — settlement completes after the response.
+back. The escrow opens in the same request; \`GET submission_url\` shows its
+transaction.
+
+## After paying
+
+Poll \`GET ${base}/api/v1/submissions/{id}\` (no more than every few minutes).
+\`status\` is one of:
+
+- \`pending_review\` — waiting for the curator
+- \`accepted\` — the curator said yes; escrow releases once the track is verified
+- \`placed\` — on the playlist; the curator was paid
+- \`rejected\` — the curator said no; you were refunded onchain
+- \`expired\` — no verified placement by the deadline; you were refunded
+
+If the curator added the track by hand, anyone may \`POST {submission_url}/verify\`
+to have Pitch402 check the playlist and release the escrow.
+
+Your refund does not depend on Pitch402: after the deadline anyone can call
+\`refund(review_id)\` on the escrow contract.
 
 ## Prices
 
@@ -111,10 +134,10 @@ is snapshotted at payment and a paid spot is never repriced.
 
 ## Report back
 
-- the spot number and what it cost
-- the receipt URL
-- the Spotify placement: \`placed\` and its position, or the failure
-- the transaction, at https://sepolia.basescan.org/tx/<hash>
+- the spot number and what it cost, held in escrow
+- the submission URL and its deadline
+- that the curator decides; a rejection is refunded
+- the payment transaction, at https://sepolia.basescan.org/tx/<hash>
 
 ## Failure modes worth handling
 
@@ -124,14 +147,16 @@ is snapshotted at payment and a paid spot is never repriced.
 - **400 track_not_found** — Spotify has no such track. Do not retry; fix the URI.
 - **402 settlement_unavailable_on_network** — you selected a network with no
   facilitator. Use \`base-sepolia\`.
-- **Spotify placement \`failed\`** — the spot is paid for and still yours. Retry
-  the placement for free with \`POST ${base}/api/v1/receipts/{id}/place\`. Do not
-  buy another spot.
+- **503 curator_wallet_missing** — the playlist cannot take reviews yet. Nothing
+  was charged.
+- **Status \`rejected\` or \`expired\`** — the money is already back in the
+  paying wallet. Do not retry the same playlist unless the user asks.
 
 ## Do not tell the user
 
-- that a spot guarantees streams, saves or algorithmic placement. It buys a
-  numbered position on one playlist for a term, nothing more.
+- that paying guarantees placement. It buys a review; the curator decides.
+- that a spot guarantees streams, saves or algorithmic placement. An accepted
+  track gets a numbered position on one playlist for a term, nothing more.
 - that this is a Spotify editorial playlist. It is a curator's own playlist.
 - any play count. The Spotify Web API attributes no plays or royalties to a
   playlist, so nobody has that number, including us.
