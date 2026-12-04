@@ -56,6 +56,7 @@ steps) and changes what the money buys.
 | Verify before the curator acts | Pass: reports the track is not on the playlist; nothing paid | none |
 | Curator accepts; track added to the Spotify playlist and read back; escrow released to the curator | Pass | [open](https://sepolia.basescan.org/tx/0x2f4d5b54afb63a8dadcc3413bed3313d96f75a7df9c09da8f9bb6fa3ff6dc528), [release](https://sepolia.basescan.org/tx/0x45c39c6626612fcb21cdb142f5a62651022c690d160964699a0fbc988dac693e) |
 | Privy agent wallet buys through the real agent script | Pass | escrow opened, payer is the agent wallet |
+| Three wallets race real signed payments for the same spot, twice (`scripts/race-spot.mjs`) | Pass both runs: one 201 and charged; the other two 409 `spot_taken` and charged nothing, checked onchain | winners' escrows opened, then refunded |
 
 Plus: `tsc` and `next build` pass, and every public page and endpoint returns 200.
 
