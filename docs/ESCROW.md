@@ -21,6 +21,14 @@ The last choice means curators no longer need to connect Spotify. That removes S
 cap on authorized users from the critical path. Verification reads the public playlist with an app token
 (client credentials), which needs no curator authorization.
 
+## Deployment
+
+`PitchEscrow` on Base Sepolia:
+[`0x3511608cf001a4391c70aa8454b81193247fdaA0`](https://sepolia.basescan.org/address/0x3511608cf001a4391c70aa8454b81193247fdaA0).
+Source and tests are in [contracts/](../contracts). Redeploy with
+`cd contracts && forge script script/Deploy.s.sol --rpc-url base_sepolia --broadcast`, with
+`DEPLOYER_PRIVATE_KEY`, `ESCROW_OWNER` and `ESCROW_OPERATOR` set in the environment.
+
 ## Flow
 
 ```
