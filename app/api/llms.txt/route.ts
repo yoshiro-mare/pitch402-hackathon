@@ -36,7 +36,10 @@ refunded in full, to the wallet that paid.
 
 You pay for a review, not a guaranteed placement. The curator decides.
 
-## Prices (USDC, per cycle, editable by the curator)
+## Default prices (USDC, per cycle)
+
+Each curator sets their own prices per playlist. These are the defaults; always
+read the playlist or quote before paying.
 
 ${tiers}
 
@@ -68,11 +71,23 @@ network. Settlement is verified on Base Sepolia only.
 - GET ${base}/api/v1/receipts/{id}               (v1 alias of submissions)
 - GET ${base}/.well-known/agent.json
 
-Curator only (Authorization: Bearer <curator token>):
+Curators sign in with their wallet (Sign-In with Ethereum), then send
+Authorization: Bearer <token>. The token is a session, or an agent key the
+curator mints for their own agent. Dashboard: ${base}/curator
 
+- GET ${base}/api/v1/curator/auth/nonce          (fields of the SIWE message to sign)
+- POST ${base}/api/v1/curator/auth/verify        ({ message, signature } -> session token)
+- GET ${base}/api/v1/curator/me
+- GET ${base}/api/v1/curator/submissions?status=pending_review
 - POST ${base}/api/v1/submissions/{id}/accept    (adds the track, verifies, releases escrow)
 - POST ${base}/api/v1/submissions/{id}/reject    (refunds the artist onchain)
-- GET ${base}/api/v1/curator/spotify/connect?playlist={id}   (once)
+- POST ${base}/api/v1/curator/playlists          (open a playlist; session only)
+- PATCH ${base}/api/v1/curator/playlists/{id}    (name, tiers, term_multipliers; payout_wallet needs a session)
+- POST ${base}/api/v1/curator/keys               (mint an agent key; session only)
+- GET ${base}/api/v1/curator/spotify/connect?playlist={id}   (once per playlist)
+
+An accepted review pays the curator the amount less a 10% platform fee, fixed
+onchain when the review opens. Rejections and expiries refund the artist in full.
 
 ## Agent skill
 

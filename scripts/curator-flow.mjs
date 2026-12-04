@@ -1,0 +1,124 @@
+/**
+ * Exercises the curator API end to end with throwaway wallets: wallet sign-in,
+ * ownership checks, pricing edits reaching public quotes, agent key limits,
+ * and sign-out. Spends nothing; no transaction is sent.
+ *
+ *   node scripts/curator-flow.mjs [--base http://localhost:3000]
+ *
+ * Creates one playlist named "flow-<random>". Safe on any environment, but it
+ * does leave that playlist behind.
+ */
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
+import { createSiweMessage } from 'viem/siwe'
+
+const i = process.argv.indexOf('--base')
+const base = (i >= 0 ? process.argv[i + 1] : 'http://localhost:3000').replace(/\/$/, '')
+
+let failures = 0
+function check(name, ok, detail = '') {
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `  ${detail}`}`)
+  if (!ok) failures += 1
+}
+
+async function call(method, path, { token, body } = {}) {
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers: {
+      accept: 'application/json',
+      'content-type': 'application/json',
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  return { status: res.status, body: await res.json().catch(() => ({})) }
+}
+
+async function signIn(account, tweak = (m) => m) {
+  const { body: n } = await call('GET', '/api/v1/curator/auth/nonce')
+  const message = createSiweMessage(tweak({ ...n.message, address: account.address, issuedAt: new Date() }))
+  const signature = await account.signMessage({ message })
+  return { ...(await call('POST', '/api/v1/curator/auth/verify', { body: { message, signature } })), message, signature }
+}
+
+const alice = privateKeyToAccount(generatePrivateKey())
+const mallory = privateKeyToAccount(generatePrivateKey())
+
+// --- sign-in ---------------------------------------------------------------
+const a = await signIn(alice)
+check('wallet sign-in returns a session', a.status === 200 && a.body.token?.startsWith('p402_s_'), JSON.stringify(a.body))
+const session = a.body.token
+
+const replay = await call('POST', '/api/v1/curator/auth/verify', { body: { message: a.message, signature: a.signature } })
+check('the same signed message cannot be used twice', replay.status === 401 && replay.body.error?.code === 'invalid_nonce', JSON.stringify(replay.body))
+
+const wrongDomain = await signIn(alice, (m) => ({ ...m, domain: 'evil.example' }))
+check('a message for another domain is refused', wrongDomain.status === 400 && wrongDomain.body.error?.code === 'wrong_domain')
+
+const { body: n2 } = await call('GET', '/api/v1/curator/auth/nonce')
+const forged = createSiweMessage({ ...n2.message, address: alice.address, issuedAt: new Date() })
+const forgedSig = await mallory.signMessage({ message: forged })
+const f = await call('POST', '/api/v1/curator/auth/verify', { body: { message: forged, signature: forgedSig } })
+check("signing for someone else's address is refused", f.status === 401 && f.body.error?.code === 'invalid_signature', JSON.stringify(f.body))
+
+check('no token: 401', (await call('GET', '/api/v1/curator/me')).status === 401)
+check('garbage token: 401', (await call('GET', '/api/v1/curator/me', { token: 'p402_s_nope' })).status === 401)
+
+const me = await call('GET', '/api/v1/curator/me', { token: session })
+check('me returns the signed-in wallet', me.body.curator?.wallet === alice.address, JSON.stringify(me.body))
+
+// --- playlists and pricing -------------------------------------------------
+const id = `flow-${Math.random().toString(36).slice(2, 8)}`
+const created = await call('POST', '/api/v1/curator/playlists', { token: session, body: { id, name: 'Flow Test' } })
+check('create playlist', created.status === 201 && created.body.payout_wallet === alice.address, JSON.stringify(created.body))
+check('duplicate id refused', (await call('POST', '/api/v1/curator/playlists', { token: session, body: { id, name: 'x' } })).status === 409)
+check('bad id refused', (await call('POST', '/api/v1/curator/playlists', { token: session, body: { id: 'Bad Id!', name: 'x' } })).status === 400)
+
+const priced = await call('PATCH', `/api/v1/curator/playlists/${id}`, {
+  token: session,
+  body: { tiers: { top: '25', shelf: '2.5' }, term_multipliers: { '1y': 8 } },
+})
+check('edit prices', priced.status === 200, JSON.stringify(priced.body))
+const q1 = await call('GET', `/api/v1/playlists/${id}/quote?spot=1`)
+check('public quote uses the new top price', q1.body.price?.amount === '25', JSON.stringify(q1.body.price))
+const q2 = await call('GET', `/api/v1/playlists/${id}/quote?spot=50&term=1y`)
+check('public quote applies the new multiplier', q2.body.price?.amount === '20', JSON.stringify(q2.body.price))
+const demo = await call('GET', '/api/v1/playlists/demo/quote?spot=1')
+check('other playlists keep their own prices', demo.body.price?.amount === '10', JSON.stringify(demo.body.price))
+
+for (const [label, body] of [
+  ['negative price', { tiers: { top: '-1' } }],
+  ['unknown tier', { tiers: { vip: '5' } }],
+  ['cycle multiplier other than 1', { term_multipliers: { cycle: 2 } }],
+  ['price over the cap', { tiers: { top: '1000000' } }],
+]) {
+  const r = await call('PATCH', `/api/v1/curator/playlists/${id}`, { token: session, body })
+  check(`refuses ${label}`, r.status === 400, JSON.stringify(r.body))
+}
+
+// --- another curator cannot touch it ---------------------------------------
+const m = await signIn(mallory)
+const ms = m.body.token
+check('another curator cannot edit the playlist', (await call('PATCH', `/api/v1/curator/playlists/${id}`, { token: ms, body: { name: 'mine' } })).status === 403)
+check('another curator cannot start Spotify connect', (await call('GET', `/api/v1/curator/spotify/connect?playlist=${id}`, { token: ms })).status === 403)
+check('Spotify connect without auth is refused', (await call('GET', `/api/v1/curator/spotify/connect?playlist=${id}`)).status === 401)
+const mq = await call('GET', '/api/v1/curator/submissions', { token: ms })
+check("another curator's queue is empty", mq.status === 200 && mq.body.count === 0)
+
+// --- agent keys --------------------------------------------------------------
+const k = await call('POST', '/api/v1/curator/keys', { token: session, body: { label: 'test agent' } })
+check('mint an agent key', k.status === 201 && k.body.key?.startsWith('p402_k_'), JSON.stringify(k.body))
+const agent = k.body.key
+check('agent key reads the queue', (await call('GET', '/api/v1/curator/submissions', { token: agent })).status === 200)
+check('agent key edits prices', (await call('PATCH', `/api/v1/curator/playlists/${id}`, { token: agent, body: { tiers: { mid: '4' } } })).status === 200)
+check('agent key cannot move payouts', (await call('PATCH', `/api/v1/curator/playlists/${id}`, { token: agent, body: { payout_wallet: mallory.address } })).status === 403)
+check('agent key cannot mint keys', (await call('POST', '/api/v1/curator/keys', { token: agent })).status === 403)
+check('another curator cannot revoke it', (await call('DELETE', `/api/v1/curator/keys/${k.body.id}`, { token: ms })).status === 404)
+check('revoke the agent key', (await call('DELETE', `/api/v1/curator/keys/${k.body.id}`, { token: session })).status === 200)
+check('revoked key stops working', (await call('GET', '/api/v1/curator/me', { token: agent })).status === 401)
+
+// --- sign-out ------------------------------------------------------------------
+check('sign out', (await call('DELETE', '/api/v1/curator/auth/session', { token: session })).status === 200)
+check('signed-out session stops working', (await call('GET', '/api/v1/curator/me', { token: session })).status === 401)
+
+console.log(failures ? `\n${failures} FAILED` : '\nall passed')
+process.exit(failures ? 1 : 0)

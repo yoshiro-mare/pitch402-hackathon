@@ -1,10 +1,9 @@
 import { type NextRequest } from 'next/server'
-import { DEFAULT_TERM, isTierId, isValidTerm, networkFor, tierById } from '@/config/pitch402.config'
+import { DEFAULT_TERM, isTierId, isValidTerm, networkFor } from '@/config/pitch402.config'
 import { baseUrl, error, json } from '@/lib/http'
 import { firstFreeSpotInTier, getPlaylist, isTaken, nextFreeSpot, tierRemaining } from '@/lib/store'
 import { acceptsList, resolveNetwork } from '@/lib/networks'
-import { priceFor, serializePrice } from '@/lib/pricing'
-import { tierFor } from '@/config/pitch402.config'
+import { priceFor, serializePrice, tierForSpot, tierIn } from '@/lib/pricing'
 import { payTo } from '@/lib/x402'
 import { normalizeTrackUri, trackIdFrom } from '@/lib/track'
 import { SpotifyError, getTrack, serializeTrack } from '@/lib/spotify'
@@ -52,7 +51,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     if (!isTierId(tierParam)) {
       return error(400, 'invalid_tier', 'tier must be one of top, front, mid, shelf', { got: tierParam })
     }
-    const tier = tierById(tierParam)
+    const tier = tierIn(playlist.pricing, tierParam)!
     const free = firstFreeSpotInTier(playlist, tier)
     if (free === null) {
       return json(
@@ -97,8 +96,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   }
 
   const taken = isTaken(playlist, spot)
-  const price = priceFor(spot, termParam)
-  const tierOfSpot = tierFor(spot)
+  const price = priceFor(spot, termParam, playlist.pricing)
+  const tierOfSpot = tierForSpot(playlist.pricing, spot)
   const buyUrl = `${base}/api/v1/playlists/${playlist.id}/spots/${spot}`
 
   if (taken) {
@@ -111,7 +110,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         available: false,
         reason: 'spot_taken',
         next_free_spot: next,
-        next_price: next ? serializePrice(priceFor(next, termParam)) : null,
+        next_price: next ? serializePrice(priceFor(next, termParam, playlist.pricing)) : null,
         next_action: next
           ? {
               method: 'POST',

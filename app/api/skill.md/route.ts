@@ -55,8 +55,8 @@ Base URL: ${base}
    A track Spotify does not have is rejected here rather than after payment.
 
 2. Confirm the spot is free and check the price. Quotes are free and
-   unauthenticated. **Never assume a price** — the curator can change the ladder
-   between cycles, and the quote is the authority.
+   unauthenticated. **Never assume a price**: each curator sets their own prices
+   per playlist and can change them at any time, and the quote is the authority.
 
 3. If the user did not name a spot, use \`?next=1\` for the cheapest free one, and
    tell them which spot and price you are about to commit to before you pay.

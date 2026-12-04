@@ -61,6 +61,22 @@ export const TERM_MULTIPLIERS: Record<Term, number> = {
 
 export const DEFAULT_TERM: Term = 'cycle'
 
+/**
+ * What one playlist charges. Curators edit the price of each tier and the term
+ * multipliers; the tier bands (which spots each covers) are fixed so every
+ * playlist reads the same way to an agent. Changes apply to the next quote;
+ * a paid spot keeps the price it was bought at.
+ */
+export type Pricing = { tiers: Tier[]; termMultipliers: Record<Term, number> }
+
+export const DEFAULT_PRICING: Pricing = { tiers: TIERS, termMultipliers: TERM_MULTIPLIERS }
+
+/** Cap on a single tier price, so a typo cannot quote a fortune. */
+export const MAX_TIER_PRICE_USDC = 10_000
+
+/** Cap on a term multiplier. */
+export const MAX_TERM_MULTIPLIER = 100
+
 /** Testnets only. Never mainnet while building. */
 export type NetworkId = 'base-sepolia' | 'hsk-testnet'
 
@@ -169,6 +185,14 @@ export const PAY_TO = process.env.PITCH402_PAY_TO ?? null
  * is verified on their playlist, or refunded. See docs/ESCROW.md.
  */
 export const ESCROW_ADDRESS = process.env.PITCH402_ESCROW_ADDRESS?.trim() || null
+
+/**
+ * Pitch402's share of an accepted review, in basis points (1000 = 10%). The
+ * PitchEscrow contract holds the real rate and fixes it on each review when the
+ * review opens; this mirrors the deployed value so the API can show the split
+ * without a chain read. Refunds never pay a fee.
+ */
+export const PLATFORM_FEE_BPS = Number(process.env.PITCH402_PLATFORM_FEE_BPS ?? 1000)
 
 /** How long a curator has to accept and get the track verified before the artist is refunded. */
 export const REVIEW_WINDOW_HOURS = 72

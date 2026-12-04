@@ -39,3 +39,19 @@ contract ReentrantToken is MockUSDC {
         }
     }
 }
+
+/// @dev Mimics USDC's blocklist: transfers to a blocked address revert.
+contract BlocklistUSDC is MockUSDC {
+    mapping(address => bool) public blocked;
+
+    error Blocked(address account);
+
+    function setBlocked(address account, bool isBlocked) external {
+        blocked[account] = isBlocked;
+    }
+
+    function _update(address from, address to, uint256 value) internal override {
+        if (blocked[to]) revert Blocked(to);
+        super._update(from, to, value);
+    }
+}

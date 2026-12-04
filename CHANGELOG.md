@@ -2,6 +2,50 @@
 
 Written for: judges and reviewers of the Pitch402 submission.
 
+## v2, step 2: curator accounts, a platform fee and per-playlist prices
+
+Step 1 ran every curator action through one shared server token and paid every review to one wallet set
+in the environment. That cannot support a second curator, and a review found that anyone could attach
+their own Spotify account to someone else's playlist. Step 2 gives curators real accounts.
+
+### What changed and why
+
+| Change | Why |
+|---|---|
+| **Curators sign in with their wallet** (Sign-In with Ethereum). The first sign-in creates the account. | The wallet is already the thing that gets paid, so it is the natural identity. No email or password to store, and an agent-native product should not need a web login form. |
+| **Curators mint API keys for their own agents.** Keys can work the queue and edit prices, but cannot move payouts or mint more keys. | The artist side is agent-native; the curator side now is too. A curator's agent can review submissions without holding the wallet key. |
+| **Every curator action checks playlist ownership.** Accept, reject, edits and Spotify connect return 403 to anyone but the owner. | Step 1 had one token for everything. |
+| **Spotify connect requires the playlist's curator.** | Closes the takeover: before, anyone could start connect for any playlist and point verification at their own Spotify account. |
+| **10% platform fee, taken by the contract on release.** PitchEscrow redeployed with a fee snapshotted per review and capped at 20%. Refunds pay no fee. Each submission shows the split. | A sustainable business model, enforced onchain where both sides can check it rather than in our database. |
+| **Per-playlist prices.** Curators set tier prices and term multipliers on each playlist. Quotes and the x402 payment requirement use them immediately. | Curators with bigger audiences price higher. The tier bands stay fixed so every playlist reads the same way to an agent. |
+| **Curators open their own playlists**, and payouts go to the wallet that signed in unless they set another. | Self-serve onboarding instead of a database insert. |
+| **Curator dashboard at `/curator`.** | A curator without an agent can still sign in, review, price and connect Spotify in a browser. |
+| **Tokens are stored as sha256 hashes**, sessions expire after 7 days, nonces are single-use and expire after 10 minutes. | A database leak or a replayed signature yields no working credential. |
+
+### Deployment
+
+| | |
+|---|---|
+| PitchEscrow with fee | [`0x80E20fCa66bd62E5872d98109715260993EDdb13`](https://sepolia.basescan.org/address/0x80E20fCa66bd62E5872d98109715260993EDdb13) |
+| Deploy transaction | [`0x8256ab11…caa584`](https://sepolia.basescan.org/tx/0x8256ab11bd7739384110f530584274e9c6dc74eea9e079f86ef5330ccfcaa584) |
+| Fee | 1000 bps (10%), recipient `0x691870275DA1DE4236f6f5Ca03Bf9B44837917B5` |
+| Owner, operator, USDC | Unchanged; read back from the chain after deploy |
+| Previous contract | `0x3511608c…fdaA0`. No review was open on it at the switch |
+| Database | [supabase/migrations/003_curators.sql](supabase/migrations/003_curators.sql) |
+
+### Verification
+
+- `forge test`: 86 tests pass (was 58). New tests cover fee math at 0%, 10%, 20% and odd amounts, the
+  per-review snapshot, `setFee` access and bounds, no fee on any refund path, reentrancy during the fee
+  transfer, and a fee recipient blocked by USDC. The invariant run checks that curator payouts plus
+  fees always equal what was released.
+- `scripts/curator-flow.mjs`: 32 API checks pass with throwaway wallets. They cover sign-in, nonce
+  replay, wrong domain, forged signatures, ownership, pricing edits reaching public quotes and the x402
+  requirement, input validation, agent key limits, revocation and sign-out.
+- The Privy agent wallet policy now allows payments to the new contract only.
+
+Details: [docs/CURATORS.md](docs/CURATORS.md).
+
 ## v2: from paid placement to paid review
 
 The first version sold playlist spots outright: pay, and the track went onto the curator's Spotify
@@ -67,6 +111,6 @@ Plus: `tsc` and `next build` pass, and every public page and endpoint returns 20
 | Escrow contract | Done, tested, deployed |
 | Server wiring (payments to escrow, accept, reject, verify, expiry) | Done, tested on Base Sepolia |
 | Agent docs (`llms.txt`, `skill.md`, `agent.json`, `/agents`) and the demo UI | Updated to describe paid review |
-| Curator accounts and per-curator payouts | Planned, step 2 |
+| Curator accounts, per-curator payouts, fee, per-playlist prices | Done in step 2, above |
 
 Design details: [docs/ESCROW.md](docs/ESCROW.md).

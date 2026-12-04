@@ -55,10 +55,12 @@ export const ESCROW_ABI = [
           { name: 'curator', type: 'address' },
           { name: 'deadline', type: 'uint40' },
           { name: 'status', type: 'uint8' },
+          { name: 'feeBps', type: 'uint16' },
         ],
       },
     ],
   },
+  { type: 'function', name: 'feeBps', stateMutability: 'view', inputs: [], outputs: [{ name: '', type: 'uint16' }] },
   { type: 'function', name: 'unallocated', stateMutability: 'view', inputs: [], outputs: [{ name: '', type: 'uint256' }] },
 ] as const
 
@@ -187,6 +189,7 @@ export async function getReview(submissionId: string) {
     amount: r.amount.toString(),
     deadline: new Date(Number(r.deadline) * 1000).toISOString(),
     status: STATUS[r.status] ?? 'none',
+    feeBps: r.feeBps,
   }
 }
 

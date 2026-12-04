@@ -13,10 +13,12 @@
  * 2. The artist's refund never depends on this file. After the deadline anyone
  *    can call refund() on the contract. The server does it too, so nobody has to.
  */
-import type { Address } from 'viem'
+import { formatUnits, type Address } from 'viem'
 import {
   DEFAULT_CURATOR_WALLET,
   ESCROW_ADDRESS,
+  PLATFORM_FEE_BPS,
+  USDC_DECIMALS,
   REVIEW_WINDOW_HOURS,
   REVIEW_WINDOW_OVERRIDE_MINUTES,
   networkFor,
@@ -357,6 +359,7 @@ export function serializeSubmission(base: string, receipt: Receipt, playlist: Pl
       review_id: escrowId(receipt.id),
       curator_wallet: receipt.curatorWallet,
       refund_to: receipt.payer,
+      payout_on_accept: payoutSplit(receipt.amountAtomic),
       open_tx: receipt.escrowOpenTx,
       open_tx_url: receipt.escrowOpenTx?.startsWith('0x') ? explorerTx(receipt.escrowOpenTx) : null,
       close_tx: receipt.escrowCloseTx,
@@ -373,5 +376,21 @@ export function serializeSubmission(base: string, receipt: Receipt, playlist: Pl
         }
       : null,
     playlist_url: `${base}/api/v1/playlists/${receipt.playlistId}`,
+  }
+}
+
+/**
+ * What an accepted review pays out: the curator's share and Pitch402's fee.
+ * Same round-down math as PitchEscrow.release. A refund returns the full amount.
+ */
+export function payoutSplit(amountAtomic: string) {
+  const amount = BigInt(amountAtomic)
+  const fee = (amount * BigInt(PLATFORM_FEE_BPS)) / BigInt(10_000)
+  const usdc = (v: bigint) => formatUnits(v, USDC_DECIMALS)
+  return {
+    fee_bps: PLATFORM_FEE_BPS,
+    curator: usdc(amount - fee),
+    platform_fee: usdc(fee),
+    note: 'Taken only when the track is verified and the escrow releases. Rejections and expiries refund the artist in full.',
   }
 }

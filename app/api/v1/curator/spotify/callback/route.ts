@@ -101,6 +101,11 @@ export async function GET(req: NextRequest) {
       baseOffset: target.total,
     })
 
+    // A curator who came from the dashboard in a browser goes back to it.
+    if ((req.headers.get('accept') ?? '').includes('text/html')) {
+      return Response.redirect(`${base}/curator?connected=${encodeURIComponent(playlist.id)}`, 302)
+    }
+
     return json({
       connected: true,
       playlist_id: playlist.id,

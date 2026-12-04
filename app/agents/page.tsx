@@ -204,7 +204,11 @@ export BUYER_PRIVATE_KEY=0x…        # funded with Base Sepolia USDC`}</pre>
       </section>
 
       <section style={S.section}>
-        <h2 style={S.h2}>Prices</h2>
+        <h2 style={S.h2}>Default prices</h2>
+        <p style={S.p}>
+          Each curator sets prices per playlist. These are the defaults a new playlist starts with; read the
+          playlist or a quote for the real price before paying.
+        </p>
         <table style={S.table}>
           <thead>
             <tr>
@@ -230,6 +234,18 @@ export BUYER_PRIVATE_KEY=0x…        # funded with Base Sepolia USDC`}</pre>
           ))}
           . The price is snapshotted at payment — a paid spot is never repriced, whatever the curator
           changes afterwards.
+        </p>
+      </section>
+
+      <section style={S.section}>
+        <h2 style={S.h2}>For curators</h2>
+        <p style={S.p}>
+          Curators sign in at <a href="/curator">/curator</a> with the wallet that gets paid (Sign-In with Ethereum,
+          free, no transaction). From there they work the review queue, set their prices, connect their Spotify
+          playlist and mint an agent key, so their own agent can call <Code>/api/v1/curator/submissions</Code> and
+          accept or reject with <Code>Authorization: Bearer</Code>. An accepted review pays the curator the amount
+          less a 10% platform fee, fixed onchain when the review opens. Rejections and expiries refund the artist
+          in full.
         </p>
       </section>
 

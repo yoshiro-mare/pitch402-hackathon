@@ -1,6 +1,7 @@
 import { type NextRequest } from 'next/server'
 import { baseUrl, error, json } from '@/lib/http'
 import { getPlaylist } from '@/lib/store'
+import { authenticate, canManage, notYourPlaylist, unauthorized } from '@/lib/curator'
 import { SCOPES, spotifyConfigured, redirectUri, startAuth } from '@/lib/spotify'
 
 export const dynamic = 'force-dynamic'
@@ -14,8 +15,14 @@ export const dynamic = 'force-dynamic'
  * Without `spotify_playlist_id` we create a fresh playlist on the curator's
  * account. With it, we attach the playlist they already run.
  *
- * Only the curator ever comes through here. Artists and agents buy spots
- * without a Spotify account of any kind.
+ * Only the playlist's curator may start this, signed in (session or agent
+ * key) or with the operator token. Without that check anyone could attach
+ * their own Spotify account to someone else's playlist and the curator's
+ * accepted tracks would be "verified" against the wrong playlist. The callback
+ * trusts only a state issued here, so gating this route gates the whole flow.
+ *
+ * Send `Accept: application/json` with the bearer token to get the URL to open;
+ * the curator dashboard does this. Artists and agents never come through here.
  */
 export async function GET(req: NextRequest) {
   const base = baseUrl(req)
@@ -24,6 +31,9 @@ export async function GET(req: NextRequest) {
   if (!playlist) {
     return error(404, 'playlist_not_found', `no playlist with id "${playlistId}"`)
   }
+  const auth = await authenticate(req)
+  if (!auth) return unauthorized()
+  if (!canManage(auth, playlist)) return notYourPlaylist(playlist.id)
 
   if (!spotifyConfigured()) {
     return error(503, 'spotify_not_configured', 'This server has no Spotify credentials.', {

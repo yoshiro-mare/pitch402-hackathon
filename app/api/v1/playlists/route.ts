@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
       spots_sold: activeSold(playlist).length,
       spots_remaining: spotsRemaining(playlist),
       next_free_spot: next,
-      next_price: next ? priceFor(next).amount : null,
+      next_price: next ? priceFor(next, 'cycle', playlist.pricing).amount : null,
       currency: 'USDC',
       url: `${base}/api/v1/playlists/${playlist.id}`,
       quote_url: `${base}/api/v1/playlists/${playlist.id}/quote?next=1`,

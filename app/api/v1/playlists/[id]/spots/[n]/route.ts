@@ -144,7 +144,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   // Price snapshot. Stored as paid and never recomputed, so a later tier change
   // cannot reprice a spot that someone already bought.
-  const price = priceFor(spot, term)
+  const price = priceFor(spot, term, playlist.pricing)
 
   const purchase = { spot, trackUri, buyer, term, price, network, track }
 
@@ -344,7 +344,7 @@ function takenResponse(base: string, playlist: Playlist, spot: number, term: Ter
       spot,
       available: false,
       next_free_spot: next,
-      next_price: next ? serializePrice(priceFor(next, term)) : null,
+      next_price: next ? serializePrice(priceFor(next, term, playlist.pricing)) : null,
       next_action: next
         ? {
             method: 'POST',

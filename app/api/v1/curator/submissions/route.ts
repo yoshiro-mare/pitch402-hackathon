@@ -1,0 +1,47 @@
+import { type NextRequest } from 'next/server'
+import { baseUrl, error, json } from '@/lib/http'
+import { requireCurator } from '@/lib/curator'
+import { curatorPlaylists } from '@/lib/curator-playlists'
+import { serializeSubmission } from '@/lib/review'
+import { listSubmissions, type SubmissionStatus } from '@/lib/store'
+
+export const dynamic = 'force-dynamic'
+
+const STATUSES: SubmissionStatus[] = ['pending_review', 'accepted', 'placed', 'rejected', 'expired', 'legacy']
+
+/**
+ * The curator's review queue across their playlists, newest first.
+ *   ?status=pending_review   only one state
+ *   ?playlist=<id>           only one playlist
+ * Each item carries accept and reject URLs and its deadline.
+ */
+export async function GET(req: NextRequest) {
+  const r = await requireCurator(req)
+  if ('response' in r) return r.response
+  const params = req.nextUrl.searchParams
+  const status = params.get('status')
+  if (status && !STATUSES.includes(status as SubmissionStatus)) {
+    return error(400, 'invalid_status', `status must be one of ${STATUSES.join(', ')}`)
+  }
+  let playlists = await curatorPlaylists(r.auth.curator.id)
+  const only = params.get('playlist')
+  if (only) playlists = playlists.filter((p) => p.id === only)
+
+  const byId = new Map(playlists.map((p) => [p.id, p]))
+  const base = baseUrl(req)
+  const now = Date.now()
+  const submissions = (await listSubmissions([...byId.keys()]))
+    .filter((s) => !status || s.status === status)
+    .map((s) => {
+      const out = serializeSubmission(base, s, byId.get(s.playlistId)!)
+      // The list view does not refund lazily; flag what the next read or the cron will expire.
+      const overdue = (s.status === 'pending_review' || s.status === 'accepted') && s.deadline && Date.parse(s.deadline) <= now
+      return overdue ? { ...out, overdue: true } : out
+    })
+
+  return json({
+    count: submissions.length,
+    pending: submissions.filter((s) => s.status === 'pending_review').length,
+    submissions,
+  })
+}

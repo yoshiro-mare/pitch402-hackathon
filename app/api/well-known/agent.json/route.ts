@@ -1,5 +1,5 @@
 import { type NextRequest } from 'next/server'
-import { DEFAULT_NETWORK, SPOTS_PER_CYCLE, USDC_DECIMALS, ESCROW_ADDRESS, REVIEW_WINDOW_HOURS } from '@/config/pitch402.config'
+import { DEFAULT_NETWORK, SPOTS_PER_CYCLE, USDC_DECIMALS, ESCROW_ADDRESS, PLATFORM_FEE_BPS, REVIEW_WINDOW_HOURS } from '@/config/pitch402.config'
 import { baseUrl, json } from '@/lib/http'
 import { publicTerms, storageBackend } from '@/lib/store'
 import { networkSummaries } from '@/lib/networks'
@@ -41,7 +41,7 @@ export async function GET(req: NextRequest) {
       spots_per_cycle: SPOTS_PER_CYCLE,
       tiers,
       term_multipliers: termMultipliers,
-      note: 'Price is snapshotted at payment. A paid spot is never repriced.',
+      note: 'Defaults. Each curator sets prices per playlist: read GET /api/v1/playlists/{id} or a quote before paying. Price is snapshotted at payment. A paid spot is never repriced.',
     },
     endpoints: [
       { method: 'GET', path: '/api/v1/playlists', description: 'List open playlist cycles.' },
@@ -75,20 +75,47 @@ export async function GET(req: NextRequest) {
       {
         method: 'POST',
         path: '/api/v1/submissions/{id}/accept',
-        description: 'Curator only (Bearer token). Adds the track to the playlist, verifies it, releases the escrow.',
+        description: 'Curator of this playlist only (Bearer session or agent key). Adds the track to the playlist, verifies it, releases the escrow less the platform fee.',
       },
       {
         method: 'POST',
         path: '/api/v1/submissions/{id}/reject',
-        description: 'Curator only (Bearer token). Refunds the artist onchain and frees the spot.',
+        description: 'Curator of this playlist only (Bearer session or agent key). Refunds the artist onchain and frees the spot.',
       },
       {
         method: 'GET',
         path: '/api/v1/curator/spotify/connect?playlist={id}',
         description:
-          'Curator only, once. Authorizes Pitch402 to add accepted tracks to their own Spotify playlist and to read it back for verification. Artists and agents never authorize Spotify.',
+          'Curator of this playlist only (Bearer), once. Authorizes Pitch402 to add accepted tracks to their own Spotify playlist and to read it back for verification. Artists and agents never authorize Spotify.',
+      },
+      {
+        method: 'GET',
+        path: '/api/v1/curator/auth/nonce',
+        description: 'Curator wallet sign-in, step 1: the Sign-In with Ethereum message fields and a one-time nonce.',
+      },
+      {
+        method: 'POST',
+        path: '/api/v1/curator/auth/verify',
+        description: 'Curator wallet sign-in, step 2: { message, signature } returns a Bearer session token (7 days).',
+      },
+      { method: 'GET', path: '/api/v1/curator/submissions', description: "Curator's review queue. ?status= and ?playlist= filter it." },
+      {
+        method: 'PATCH',
+        path: '/api/v1/curator/playlists/{id}',
+        description: 'Curator edits name, tier prices and term multipliers. Changing payout_wallet needs a wallet session.',
+      },
+      {
+        method: 'POST',
+        path: '/api/v1/curator/keys',
+        description: 'Mint an agent key so the curator\'s own agent can review submissions. Wallet session only.',
       },
     ],
+    curator_auth: {
+      scheme: 'Bearer',
+      sign_in: 'EIP-4361 Sign-In with Ethereum, chain 84532',
+      token_kinds: ['session (7 days)', 'agent key (until revoked)'],
+      platform_fee_bps: PLATFORM_FEE_BPS,
+    },
     getting_started: {
       method: 'GET',
       url: `${base}/api/v1/playlists/demo/quote?next=1`,

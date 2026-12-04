@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import {
+  DEFAULT_PRICING,
   SPOTS_PER_CYCLE,
-  TERM_MULTIPLIERS,
-  TIERS,
   USDC_DECIMALS,
   type NetworkId,
+  type Pricing,
   type Term,
   type Tier,
 } from '@/config/pitch402.config'
+import { serializePricing } from '@/lib/pricing'
 import { db, dbEnabled, isUniqueViolation } from '@/lib/db'
 
 /**
@@ -125,6 +126,10 @@ export type Playlist = {
   spotsPerCycle: number
   /** where accepted reviews pay out; falls back to PITCH402_CURATOR_WALLET */
   curatorWallet: string | null
+  /** the curator account that owns this playlist, or null for an unclaimed one */
+  curatorId: string | null
+  /** this playlist's prices; DEFAULT_PRICING until the curator edits them */
+  pricing: Pricing
   /** every submission this cycle, active or not. Use activeSold() for inventory. */
   sold: SoldSpot[]
 }
@@ -274,18 +279,57 @@ export function placementIndex(playlist: Playlist, spot: number): number {
   return playlist.spotifyBaseOffset + placedBefore
 }
 
-/** Tier ladder and term multipliers as served to agents. */
-export function publicTerms() {
+/** Tier ladder and term multipliers as served to agents: a playlist's own, or the defaults. */
+export function publicTerms(pricing: Pricing = DEFAULT_PRICING) {
+  return serializePricing(pricing)
+}
+
+/** Fields a curator can change on their playlist. */
+export type PlaylistPatch = Partial<Pick<Playlist, 'name' | 'curatorWallet' | 'pricing'>>
+
+export type NewPlaylist = { id: string; name: string; curator: string; curatorId: string; curatorWallet: string }
+
+export class PlaylistExistsError extends Error {
+  constructor(public readonly id: string) {
+    super(`playlist "${id}" already exists`)
+    this.name = 'PlaylistExistsError'
+  }
+}
+
+/** Stored form of a playlist's pricing: just the prices, so the fixed bands never drift. */
+function pricingToRow(pricing: Pricing) {
   return {
-    tiers: TIERS.map((t) => ({
-      id: t.id,
-      label: t.label,
-      from: t.from,
-      to: t.to,
-      price: t.price,
-      currency: 'USDC',
-    })),
-    termMultipliers: TERM_MULTIPLIERS,
+    tiers: Object.fromEntries(pricing.tiers.map((t) => [t.id, t.price])),
+    term_multipliers: pricing.termMultipliers,
+  }
+}
+
+function pricingFromRow(tiers: Record<string, string> | null, multipliers: Record<string, number> | null): Pricing {
+  return {
+    tiers: DEFAULT_PRICING.tiers.map((t) => (tiers?.[t.id] ? { ...t, price: tiers[t.id] } : t)),
+    termMultipliers: { ...DEFAULT_PRICING.termMultipliers, ...(multipliers ?? {}) } as Pricing['termMultipliers'],
+  }
+}
+
+function emptyPlaylist(input: NewPlaylist): Playlist {
+  return {
+    id: input.id,
+    name: input.name,
+    curator: input.curator,
+    spotifyPlaylistId: null,
+    spotifyPlaylistName: null,
+    spotifyPlaylistUrl: null,
+    spotifyOwnerId: null,
+    spotifyFollowers: null,
+    spotifyBaseOffset: 0,
+    spotifyConnectedAt: null,
+    cycle: 1,
+    status: 'open',
+    spotsPerCycle: SPOTS_PER_CYCLE,
+    curatorWallet: input.curatorWallet,
+    curatorId: input.curatorId,
+    pricing: DEFAULT_PRICING,
+    sold: [],
   }
 }
 
@@ -307,6 +351,8 @@ function seed(): { playlists: Map<string, Playlist>; receipts: Map<string, Recei
     status: 'open',
     spotsPerCycle: SPOTS_PER_CYCLE,
     curatorWallet: null,
+    curatorId: null,
+    pricing: DEFAULT_PRICING,
     sold: [],
   }
   return { playlists: new Map([[demo.id, demo]]), receipts: new Map() }
@@ -377,6 +423,29 @@ const memory = {
     return [...state.receipts.values()].filter((r) => r.status === 'pending_review' || r.status === 'accepted')
   },
 
+  async createPlaylist(input: NewPlaylist): Promise<Playlist> {
+    if (state.playlists.has(input.id)) throw new PlaylistExistsError(input.id)
+    const playlist = emptyPlaylist(input)
+    state.playlists.set(playlist.id, playlist)
+    return playlist
+  },
+
+  async updatePlaylist(id: string, patch: PlaylistPatch): Promise<Playlist | null> {
+    const playlist = state.playlists.get(id)
+    if (!playlist) return null
+    Object.assign(playlist, patch)
+    return playlist
+  },
+
+  async claimPlaylist(id: string, curatorId: string, curatorWallet: string): Promise<void> {
+    const playlist = state.playlists.get(id)
+    if (playlist) Object.assign(playlist, { curatorId, curatorWallet })
+  },
+
+  async listSubmissions(playlistIds: string[]): Promise<Receipt[]> {
+    return [...state.receipts.values()].filter((r) => playlistIds.includes(r.playlistId))
+  },
+
   async setPlacement(playlistId: string, receiptId: string, placement: Placement): Promise<void> {
     const playlist = state.playlists.get(playlistId)
     const sold = playlist?.sold.find((s) => s.receiptId === receiptId)
@@ -421,6 +490,9 @@ type PlaylistRow = {
   spotify_base_offset: number
   spotify_connected_at: string | null
   curator_wallet: string | null
+  curator_id: string | null
+  tiers: Record<string, string> | null
+  term_multipliers: Record<string, number> | null
 }
 
 type SpotRow = {
@@ -502,6 +574,8 @@ function toPlaylist(row: PlaylistRow, sold: SoldSpot[]): Playlist {
     status: row.status as Playlist['status'],
     spotsPerCycle: row.spots_per_cycle,
     curatorWallet: row.curator_wallet,
+    curatorId: row.curator_id,
+    pricing: pricingFromRow(row.tiers, row.term_multipliers),
     sold: [...sold].sort((a, b) => a.spot - b.spot),
   }
 }
@@ -637,6 +711,52 @@ const postgres = {
     return (data ?? []).map((row) => toReceipt(row as SpotRow))
   },
 
+  async createPlaylist(input: NewPlaylist): Promise<Playlist> {
+    const { error } = await db().from('playlists').insert({
+      id: input.id,
+      name: input.name,
+      curator: input.curator,
+      curator_id: input.curatorId,
+      curator_wallet: input.curatorWallet,
+    })
+    if (error) {
+      if (isUniqueViolation(error)) throw new PlaylistExistsError(input.id)
+      throw new Error(`createPlaylist: ${error.message}`)
+    }
+    return (await postgres.getPlaylist(input.id))!
+  },
+
+  async updatePlaylist(id: string, patch: PlaylistPatch): Promise<Playlist | null> {
+    const row: Record<string, unknown> = {}
+    if (patch.name !== undefined) row.name = patch.name
+    if (patch.curatorWallet !== undefined) row.curator_wallet = patch.curatorWallet
+    if (patch.pricing !== undefined) Object.assign(row, pricingToRow(patch.pricing))
+    const { error } = await db().from('playlists').update(row).eq('id', id)
+    if (error) throw new Error(`updatePlaylist: ${error.message}`)
+    return (await postgres.getPlaylist(id)) ?? null
+  },
+
+  async claimPlaylist(id: string, curatorId: string, curatorWallet: string): Promise<void> {
+    const { error } = await db()
+      .from('playlists')
+      .update({ curator_id: curatorId, curator_wallet: curatorWallet })
+      .eq('id', id)
+      .is('curator_id', null)
+    if (error) throw new Error(`claimPlaylist: ${error.message}`)
+  },
+
+  async listSubmissions(playlistIds: string[]): Promise<Receipt[]> {
+    if (playlistIds.length === 0) return []
+    const { data, error } = await db()
+      .from('spots')
+      .select('*')
+      .in('playlist_id', playlistIds)
+      .order('added_at', { ascending: false })
+      .limit(500)
+    if (error) throw new Error(`listSubmissions: ${error.message}`)
+    return (data ?? []).map((row) => toReceipt(row as SpotRow))
+  },
+
   async attachSpotifyPlaylist(playlistId: string, meta: SpotifyPlaylistMeta): Promise<Playlist | null> {
     const { error } = await db()
       .from('playlists')
@@ -714,6 +834,20 @@ export const updateSubmission = (playlistId: string, receiptId: string, patch: S
 
 /** Submissions still waiting on the curator or on verification, across every playlist. */
 export const listUnfinished = (): Promise<Receipt[]> => backend().listUnfinished()
+
+/** Open a new playlist owned by a curator. Throws PlaylistExistsError when the id is taken. */
+export const createPlaylist = (input: NewPlaylist): Promise<Playlist> => backend().createPlaylist(input)
+
+/** Rename, re-price, or change the payout wallet of a playlist. */
+export const updatePlaylist = (id: string, patch: PlaylistPatch): Promise<Playlist | null> =>
+  backend().updatePlaylist(id, patch)
+
+/** Give an unowned playlist (the demo) to a curator. Never takes one from another curator. */
+export const claimPlaylist = (id: string, curatorId: string, curatorWallet: string): Promise<void> =>
+  backend().claimPlaylist(id, curatorId, curatorWallet)
+
+/** Every submission on these playlists, newest first. */
+export const listSubmissions = (playlistIds: string[]): Promise<Receipt[]> => backend().listSubmissions(playlistIds)
 
 /** Record the outcome of a Spotify write against the sale. */
 export const setPlacement = (playlistId: string, receiptId: string, placement: Placement): Promise<void> =>

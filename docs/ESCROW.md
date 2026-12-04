@@ -26,11 +26,14 @@ extended access.
 
 ## Deployment
 
-`PitchEscrow` on Base Sepolia:
-[`0x3511608cf001a4391c70aa8454b81193247fdaA0`](https://sepolia.basescan.org/address/0x3511608cf001a4391c70aa8454b81193247fdaA0).
+`PitchEscrow` on Base Sepolia, with the 10% platform fee:
+[`0x80E20fCa66bd62E5872d98109715260993EDdb13`](https://sepolia.basescan.org/address/0x80E20fCa66bd62E5872d98109715260993EDdb13).
+The first deployment, without a fee, is [`0x3511608cf001a4391c70aa8454b81193247fdaA0`](https://sepolia.basescan.org/address/0x3511608cf001a4391c70aa8454b81193247fdaA0); no review
+was open on it when the server switched.
 Source and tests are in [contracts/](../contracts). Redeploy with
 `cd contracts && forge script script/Deploy.s.sol --rpc-url base_sepolia --broadcast`, with
-`DEPLOYER_PRIVATE_KEY`, `ESCROW_OWNER` and `ESCROW_OPERATOR` set in the environment.
+`DEPLOYER_PRIVATE_KEY`, `ESCROW_OWNER` and `ESCROW_OPERATOR` set in the environment, plus optional
+`ESCROW_FEE_BPS` (default 1000) and `ESCROW_FEE_RECIPIENT` (default the owner).
 
 ## Flow
 
@@ -97,15 +100,13 @@ the signature fixes payer, payee and amount, so the submitter cannot change the 
 | `GET /api/v1/cron/reviews` | New. Re-opens escrow for stranded payments and refunds expired reviews. Refunds are also callable onchain by anyone |
 | `GET /api/v1/receipts/:id` | Kept as an alias of the submission while clients migrate |
 
-Curator authentication arrives properly in step 2. Until then, accept and reject take one curator token
-(`PITCH402_CURATOR_TOKEN`) sent as `Authorization: Bearer <token>`, and reviews pay out to
-`PITCH402_CURATOR_WALLET` unless the playlist row has its own `curator_wallet`.
+Accept and reject need the playlist's curator, signed in with their wallet or using an agent key they
+minted; see [CURATORS.md](CURATORS.md). `PITCH402_CURATOR_TOKEN` remains as an operator override. Reviews
+pay out to the playlist's payout wallet.
 
 The cron endpoint is `GET /api/v1/cron/reviews` (Vercel Cron, daily on the Hobby plan). Reading a
 submission past its deadline also refunds it, so refunds do not wait for the cron.
 
 ## Not in this step
 
-- Platform fee and per-curator payout wallets: step 2. The contract pays the `curator` address recorded
-  at `open`, so per-curator payouts need no contract change.
 - Checking that an accepted track stays on the playlist for its full term: step 4.

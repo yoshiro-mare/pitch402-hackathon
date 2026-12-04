@@ -14,6 +14,7 @@ contract EscrowHandler is Test {
     address public immutable owner;
     address public immutable operator;
     address public immutable sink = address(0x5111C);
+    address public immutable feeRecipient;
 
     address[] internal artists;
     address[] internal curators;
@@ -21,16 +22,20 @@ contract EscrowHandler is Test {
     uint256 internal nonce;
 
     uint256 public ghostDeposited;
+    /// @dev Gross amount of released reviews; always ghostCuratorPaid + ghostFees.
     uint256 public ghostReleased;
+    uint256 public ghostCuratorPaid;
+    uint256 public ghostFees;
     uint256 public ghostRefunded;
     uint256 public ghostSwept;
     mapping(bytes4 => uint256) public calls;
 
-    constructor(PitchEscrow escrow_, MockUSDC usdc_, address owner_, address operator_) {
+    constructor(PitchEscrow escrow_, MockUSDC usdc_, address owner_, address operator_, address feeRecipient_) {
         escrow = escrow_;
         usdc = usdc_;
         owner = owner_;
         operator = operator_;
+        feeRecipient = feeRecipient_;
         for (uint256 i; i < 3; ++i) {
             artists.push(makeAddr(string.concat("artist", vm.toString(i))));
             curators.push(makeAddr(string.concat("curator", vm.toString(i))));
@@ -72,9 +77,18 @@ contract EscrowHandler is Test {
         (bool found, bytes32 id) = _findPending(seed, true);
         if (!found) return;
         PitchEscrow.Review memory r = escrow.getReview(id);
+        uint256 curatorBefore = usdc.balanceOf(r.curator);
+        uint256 feeBefore = usdc.balanceOf(feeRecipient);
         vm.prank(operator);
         escrow.release(id);
+        uint256 curatorPaid = usdc.balanceOf(r.curator) - curatorBefore;
+        uint256 fee = usdc.balanceOf(feeRecipient) - feeBefore;
+        // Payout uses the rate snapshotted at open, whatever setFee did since.
+        assertEq(fee, (uint256(r.amount) * r.feeBps) / 10_000, "fee uses snapshot");
+        assertEq(curatorPaid + fee, r.amount, "release splits amount exactly");
         ghostReleased += r.amount;
+        ghostCuratorPaid += curatorPaid;
+        ghostFees += fee;
         calls[this.release.selector]++;
     }
 
@@ -116,6 +130,14 @@ contract EscrowHandler is Test {
         calls[this.sweep.selector]++;
     }
 
+    /// @dev Owner changes the rate at random points; open reviews must keep their snapshot.
+    function setFee(uint256 bps) external {
+        uint16 b = uint16(bound(bps, 0, escrow.MAX_FEE_BPS()));
+        vm.prank(owner);
+        escrow.setFee(b, feeRecipient);
+        calls[this.setFee.selector]++;
+    }
+
     function warp(uint256 secs) external {
         secs = bound(secs, 0, 10 days);
         vm.warp(block.timestamp + secs);
@@ -145,8 +167,9 @@ contract PitchEscrowInvariantTest is StdInvariant, Test {
         address owner = makeAddr("owner");
         address operator = makeAddr("operator");
         usdc = new MockUSDC();
-        escrow = new PitchEscrow(IERC20(address(usdc)), owner, operator);
-        handler = new EscrowHandler(escrow, usdc, owner, operator);
+        address feeRecipient = makeAddr("feeRecipient");
+        escrow = new PitchEscrow(IERC20(address(usdc)), owner, operator, 1000, feeRecipient);
+        handler = new EscrowHandler(escrow, usdc, owner, operator, feeRecipient);
         targetContract(address(handler));
     }
 
@@ -166,12 +189,26 @@ contract PitchEscrowInvariantTest is StdInvariant, Test {
         assertEq(escrow.unallocated(), usdc.balanceOf(address(escrow)) - escrow.totalHeld());
     }
 
-    /// @dev Custody conservation: every unit that came in is either still here or left through a tracked exit.
+    /// @dev Custody conservation: every unit that came in is either still here or left through a tracked exit
+    ///      (curator payout, platform fee, artist refund, sweep).
     function invariant_conservation() public view {
         assertEq(
             usdc.balanceOf(address(escrow)),
-            handler.ghostDeposited() - handler.ghostReleased() - handler.ghostRefunded() - handler.ghostSwept()
+            handler.ghostDeposited() - handler.ghostCuratorPaid() - handler.ghostFees() - handler.ghostRefunded()
+                - handler.ghostSwept()
         );
+        assertEq(handler.ghostReleased(), handler.ghostCuratorPaid() + handler.ghostFees());
         assertEq(usdc.balanceOf(handler.sink()), handler.ghostSwept());
+        assertEq(usdc.balanceOf(handler.feeRecipient()), handler.ghostFees());
+    }
+
+    /// @dev Fee is bounded by MAX_FEE_BPS of everything released, and every Pending snapshot is within bounds.
+    function invariant_feeBounded() public view {
+        assertLe(handler.ghostFees() * 10_000, handler.ghostReleased() * escrow.MAX_FEE_BPS());
+        assertLe(escrow.feeBps(), escrow.MAX_FEE_BPS());
+        uint256 n = handler.idsLength();
+        for (uint256 i; i < n; ++i) {
+            assertLe(escrow.getReview(handler.ids(i)).feeBps, escrow.MAX_FEE_BPS());
+        }
     }
 }

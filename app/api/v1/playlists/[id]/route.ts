@@ -18,7 +18,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
   const base = baseUrl(req)
   const next = nextFreeSpot(playlist)
-  const { tiers, termMultipliers } = publicTerms()
+  const { tiers, termMultipliers } = publicTerms(playlist.pricing)
 
   return json({
     id: playlist.id,
