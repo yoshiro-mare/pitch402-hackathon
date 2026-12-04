@@ -44,6 +44,9 @@ No contract change and no database migration.
   so they have no database row. Their money is back in the paying wallet. This is documented in
   TRUST.md as the one way the record can differ: the database can show less than the chain, never
   more.
+- Production (commit `14cd140`): `test:api` and `test:curator` pass. `GET /api/v1/curators/cur_demo`
+  is served, and the demo quote carries `curator_trust` (label `new`, 2 accepted, 3 rejected, 3 USDC
+  refunded).
 
 ## v2, step 4: cycles with real lengths, rollover, term checks and a waitlist
 
