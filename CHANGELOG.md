@@ -50,6 +50,13 @@ their own Spotify account to someone else's playlist. Step 2 gives curators real
   escrow released 0.90 USDC to the curator and 0.10 USDC as the fee
   ([release](https://sepolia.basescan.org/tx/0x296d66fdc4ea63595ac77964d6301cb7f5db2fe2f0638dd486cc990ba65605d9)).
   In the demo the curator wallet is also the fee recipient, so both transfers go to the same address.
+- On the live deployment (2026-12-04): the same 32 checks pass, and a real 1 USDC payment settled into the
+  new escrow ([settle](https://sepolia.basescan.org/tx/0x2ccfaec44ece521e4463a72233ce69502959fa33ba92c0949ad890cd40822cfe),
+  [open](https://sepolia.basescan.org/tx/0x05c32143b9d9a9ad633175831a0f9f94026530235189ef9279b1429e55fe9ab9)).
+  The curator then signed in with their wallet and rejected it, and the artist got the full 1 USDC back
+  ([refund](https://sepolia.basescan.org/tx/0x8202fb973516c89b4fb0c616585fabf1d51c54d1ecf60f314c37d3fa6157cfe1)).
+- `middleware.ts` became `proxy.ts`, the Next 16 name. CORS now also allows `authorization` and
+  PATCH/DELETE, so a curator's agent running in a browser can reach the curator API.
 
 Details: [docs/CURATORS.md](docs/CURATORS.md).
 
