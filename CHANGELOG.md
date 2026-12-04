@@ -43,6 +43,13 @@ their own Spotify account to someone else's playlist. Step 2 gives curators real
   replay, wrong domain, forged signatures, ownership, pricing edits reaching public quotes and the x402
   requirement, input validation, agent key limits, revocation and sign-out.
 - The Privy agent wallet policy now allows payments to the new contract only.
+- Against Supabase, the same 32 checks pass. Then a real review ran end to end on the new contract: a
+  test wallet paid 1 USDC into escrow
+  ([settle](https://sepolia.basescan.org/tx/0x631ba817e92e0700be9a756794aed2e9eff2ea86caec71453e388510b15a12e5)),
+  the demo curator signed in with their wallet and accepted, the track was added and read back, and the
+  escrow released 0.90 USDC to the curator and 0.10 USDC as the fee
+  ([release](https://sepolia.basescan.org/tx/0x296d66fdc4ea63595ac77964d6301cb7f5db2fe2f0638dd486cc990ba65605d9)).
+  In the demo the curator wallet is also the fee recipient, so both transfers go to the same address.
 
 Details: [docs/CURATORS.md](docs/CURATORS.md).
 
