@@ -2,6 +2,13 @@
 
 Written for: judges and reviewers of the Pitch402 submission.
 
+## Build: fonts are committed to the repo
+
+| Change | Why |
+|---|---|
+| **Archivo and JetBrains Mono are now variable woff2 files in `app/fonts/`**, loaded with `next/font/local` instead of `next/font/google`. Latin subset, from Fontsource, SIL Open Font License 1.1 (license files alongside). | `next/font/google` downloads the font files from Google during `next build`. On 2026-12-04 that download failed in CI (run 47377456066, the step 5 commit) and the build failed with `Module not found`, though the code was fine; the next run of the same code passed. With the files in the repo, builds in CI, on Vercel and locally need no network for fonts. |
+| The page looks the same. | Same two families, same weights (each file covers its whole weight range), still served from our own origin with `display: swap`. |
+
 ## v2, step 5: curator trust signals
 
 An artist pays a curator for a review, and before paying they should know how this curator treated the

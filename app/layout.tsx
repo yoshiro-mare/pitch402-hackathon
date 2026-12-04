@@ -1,21 +1,27 @@
 import type { Metadata } from 'next'
 import type { ReactNode } from 'react'
-import { Archivo, JetBrains_Mono } from 'next/font/google'
+import localFont from 'next/font/local'
 
 /**
- * The two faces the landing page was designed in. Loaded through next/font so
- * they are self-hosted and no request leaves for Google at render time.
+ * The two faces the landing page was designed in, committed to app/fonts as
+ * variable woff2 files (latin subset, from Fontsource; SIL OFL 1.1, licenses
+ * alongside). Loaded with next/font/local, not next/font/google: the Google
+ * loader downloads the files at build time, and a failed download broke a CI
+ * build (run 47377456066). Now a build needs no network for fonts, and the
+ * page still serves them from our own origin.
  */
-const archivo = Archivo({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700', '800'],
+const archivo = localFont({
+  src: './fonts/archivo-latin-wght.woff2',
+  weight: '100 900',
+  style: 'normal',
   variable: '--font-sans',
   display: 'swap',
 })
 
-const mono = JetBrains_Mono({
-  subsets: ['latin'],
-  weight: ['400', '500', '700'],
+const mono = localFont({
+  src: './fonts/jetbrains-mono-latin-wght.woff2',
+  weight: '100 800',
+  style: 'normal',
   variable: '--font-mono',
   display: 'swap',
 })
