@@ -55,6 +55,10 @@ No contract change, so no redeploy. PitchEscrow stays at `0x80E20fCa66bd62E5872d
   against the live database, with a throwaway playlist that is deleted afterwards. The extra check shows
   the insert trigger refusing a sale into a cycle that already ended. Existing playlists started cycle 1
   at 2026-12-04 15:24 UTC, so it ends 2027-01-03.
+- Production (commit `d4dbd44`, Supabase store): `test:api` and `test:curator` pass. The first live term
+  sweep (`GET /api/v1/cron/reviews`) read the demo curator's Spotify playlist once and confirmed both
+  live placements are still on it: `checked: 2, missing: 0`. The demo playlist reports cycle 1 ending
+  2027-01-03 15:24 UTC.
 
 ### Not covered yet
 
