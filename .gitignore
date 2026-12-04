@@ -12,3 +12,7 @@ next-env.d.ts
 
 # publisher packaging artifact; duplicates the skill files beside it
 .claude/skills/**/Archive.zip
+
+# Claude Code workspace config: local tooling, not part of the product
+.claude/
+.DS_Store
