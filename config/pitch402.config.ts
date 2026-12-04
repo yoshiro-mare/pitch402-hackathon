@@ -249,6 +249,36 @@ export const REVIEW_WINDOW_HOURS = 72
 export const REVIEW_WINDOW_OVERRIDE_MINUTES = Number(process.env.PITCH402_REVIEW_WINDOW_MINUTES) || null
 
 /**
+ * Trust signals (docs/TRUST.md). Rates and medians are shown only once a
+ * curator has this many decided reviews; before that they are a "New curator"
+ * and only raw counts are served, so 1 of 1 never reads as "100%".
+ */
+export const TRUST_MIN_DECIDED = 10
+
+/**
+ * Every PitchEscrow deployment that has held reviews, newest first, so anyone
+ * can recompute a curator's record from onchain events.
+ */
+export const ESCROW_DEPLOYMENTS = [
+  {
+    address: '0x80E20fCa66bd62E5872d98109715260993EDdb13',
+    fee_bps: 1000,
+    from: '2026-12-04',
+    note: 'current, 10% platform fee',
+    released_event: 'ReviewReleased(bytes32 indexed id, address indexed curator, uint96 curatorAmount, uint96 fee)',
+  },
+  {
+    address: '0x3511608cf001a4391c70aa8454b81193247fdaA0',
+    fee_bps: 0,
+    from: '2026-12-03',
+    until: '2026-12-04',
+    note: 'v1, no fee, retired; every review on it is closed',
+    // v1 had no fee, so its release event carries one amount.
+    released_event: 'ReviewReleased(bytes32 indexed id, address indexed curator, uint96 amount)',
+  },
+] as const
+
+/**
  * Where an accepted review pays out when the playlist has no wallet of its own.
  * Per-curator wallets arrive with curator accounts (step 2).
  */

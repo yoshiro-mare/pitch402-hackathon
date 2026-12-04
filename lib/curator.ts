@@ -141,6 +141,20 @@ async function findOrCreateCurator(wallet: Address): Promise<Curator> {
   return toCurator(data as CuratorRow)
 }
 
+/** A curator by account id (cur_…) or wallet, for public profiles. Never creates one. */
+export async function findCurator(idOrWallet: string): Promise<Curator | null> {
+  const key = idOrWallet.trim()
+  const byWallet = /^0x[0-9a-fA-F]{40}$/.test(key)
+  const value = byWallet ? key.toLowerCase() : key
+  if (!dbEnabled()) {
+    const row = [...mem.curators.values()].find((c) => (byWallet ? c.wallet === value : c.id === value))
+    return row ? toCurator(row) : null
+  }
+  const { data, error } = await db().from('curators').select('*').eq(byWallet ? 'wallet' : 'id', value).maybeSingle()
+  if (error) throw new Error(`findCurator: ${error.message}`)
+  return data ? toCurator(data as CuratorRow) : null
+}
+
 async function insertToken(row: TokenRow): Promise<void> {
   if (!dbEnabled()) return void mem.tokens.set(row.token_hash, row)
   const { error } = await db().from('curator_tokens').insert(row)

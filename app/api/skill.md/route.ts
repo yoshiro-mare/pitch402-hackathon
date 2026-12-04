@@ -150,6 +150,13 @@ A cycle is a fixed ${CYCLE_DAYS} days. Terms cover ${TERM_CYCLES.cycle}, ${TERM_
 to the end of the last one. Bought late in a cycle, a \`cycle\` term is short:
 tell the user \`term_ends_at_if_placed_now\` from the quote before paying.
 
+## Check the curator first
+
+Quotes carry \`curator_trust\`. Tell the user the curator's record before paying:
+accepted / rejected / expired counts, and the rates once \`label\` is
+\`established\`. If \`label\` is \`new\`, say so: there is little history.
+Never present the record as a promise of acceptance.
+
 ## Report back
 
 - the spot number and what it cost, held in escrow

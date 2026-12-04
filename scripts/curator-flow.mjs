@@ -70,6 +70,21 @@ check('me returns the signed-in wallet', me.body.curator?.wallet === alice.addre
 const id = `flow-${Math.random().toString(36).slice(2, 8)}`
 const created = await call('POST', '/api/v1/curator/playlists', { token: session, body: { id, name: 'Flow Test' } })
 check('create playlist', created.status === 201 && created.body.payout_wallet === alice.address, JSON.stringify(created.body))
+// --- public record (step 5) ----------------------------------------------------
+const curatorId = me.body.curator?.id
+check('/curator/me shows the curator their public record', me.body.public_trust?.label === 'new' && me.body.public_trust?.counts?.decided === 0, JSON.stringify(me.body.public_trust))
+const profile = await call('GET', `/api/v1/curators/${curatorId}`)
+check('public profile by id: new curator, raw counts, no rates', profile.status === 200 && profile.body.label === 'new' && profile.body.acceptance_rate === null && profile.body.counts?.reviews === 0, JSON.stringify(profile.body).slice(0, 200))
+check('public profile lists the new playlist', profile.body.playlists?.some((p) => p.id === id))
+check('public profile explains how to verify onchain', profile.body.verify?.events?.opened?.startsWith('ReviewOpened') && profile.body.verify?.contracts?.length >= 1)
+const byWallet = await call('GET', `/api/v1/curators/${alice.address}`)
+check('public profile by wallet is the same curator', byWallet.status === 200 && byWallet.body.curator?.id === curatorId)
+check('unknown curator is 404', (await call('GET', '/api/v1/curators/cur_nope')).status === 404)
+const pub = await call('GET', `/api/v1/playlists/${id}`)
+check('playlist detail carries the curator record', pub.body.curator_trust?.curator_id === curatorId && pub.body.curator_trust?.label === 'new')
+const quoted = await call('GET', `/api/v1/playlists/${id}/quote?next=1`)
+check('quotes carry the curator record, right before paying', quoted.body.curator_trust?.profile_url?.endsWith(`/api/v1/curators/${curatorId}`))
+
 check('duplicate id refused', (await call('POST', '/api/v1/curator/playlists', { token: session, body: { id, name: 'x' } })).status === 409)
 check('bad id refused', (await call('POST', '/api/v1/curator/playlists', { token: session, body: { id: 'Bad Id!', name: 'x' } })).status === 400)
 

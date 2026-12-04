@@ -7,6 +7,7 @@ import { ESCROW_ADDRESS, REVIEW_WINDOW_HOURS, WAITLIST_PRIORITY_HOURS } from '@/
 import { priceFor } from '@/lib/pricing'
 import { networkSummaries } from '@/lib/networks'
 import { cycleBlock, cycleEnd } from '@/lib/cycle'
+import { trustSummary } from '@/lib/trust'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,12 +21,13 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   const base = baseUrl(req)
   const next = nextFreeSpot(playlist)
   const { tiers, termMultipliers } = publicTerms(playlist.pricing)
-  const cycleInfo = await cycleBlock(base, playlist)
+  const [cycleInfo, curatorTrust] = await Promise.all([cycleBlock(base, playlist), trustSummary(base, playlist.curatorId)])
 
   return json({
     id: playlist.id,
     name: playlist.name,
     curator: playlist.curator,
+    curator_trust: curatorTrust,
     cycle: playlist.cycle,
     status: playlist.status,
     cycle_info: cycleInfo,

@@ -142,6 +142,7 @@ touches no real chain or database.
 | Typecheck and build | The app compiles and builds for production | `npx tsc --noEmit && npx next build` |
 | Public agent API | Discovery docs, quotes, input validation, and that the x402 challenge charges exactly the quoted price on Base Sepolia USDC | `npm run test:api` against a running app |
 | Curator API | Wallet sign-in, replay and forgery refusals, ownership, pricing edits, agent key limits, sign-out | `npm run test:curator` against a running app |
+| Trust signals | Counting rules, the 10-decision threshold, medians, expiry share, and that money always balances | `npm run test:trust` |
 | Cycles and waitlist | Rollover keeping spot numbers, term completion, multi-cycle jumps, waitlist join and priority window, and the buy, quote and waitlist routes on a full cycle | `npm run test:cycles` (in-memory store, no server needed) |
 
 Both API suites use throwaway wallets and spend nothing. Point them at any deployment with
@@ -314,6 +315,7 @@ number it can honestly show, and it comes straight from the API.
 | `POST /api/v1/playlists/:id/waitlist` | Join the next cycle's waitlist when the current one is full — free |
 | `GET /api/v1/playlists/:id/waitlist?wallet=0x…` | Place in line and priority window |
 | `GET /api/v1/submissions/:id` | Submission: review status, escrow transactions, term status |
+| `GET /api/v1/curators/:id` | A curator's public record: acceptance, response time, money, each linked onchain |
 | `GET /api/v1/receipts/:id` | v1 alias of submissions |
 | `GET /.well-known/agent.json` | Machine-readable service description |
 | `GET /llms.txt` | Plain-language description for crawling agents |

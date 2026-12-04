@@ -53,6 +53,8 @@ jobs:
         run: npx tsc --noEmit
       - name: Cycle, rollover and waitlist rules (in-memory store)
         run: npm run test:cycles
+      - name: Trust-signal math
+        run: npm run test:trust
       - name: Production build
         run: npx next build
       - name: Start the built app

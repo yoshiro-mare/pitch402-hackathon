@@ -5,6 +5,7 @@ import {
   TERM_CYCLES,
   TERM_MULTIPLIERS,
   TIERS,
+  TRUST_MIN_DECIDED,
   WAITLIST_PRIORITY_HOURS,
   networkList,
 } from '@/config/pitch402.config'
@@ -97,6 +98,7 @@ network. Settlement is verified on Base Sepolia only.
 - GET ${base}/api/v1/playlists/{id}
 - GET ${base}/api/v1/playlists/{id}/quote?spot=N
 - GET ${base}/api/v1/playlists/{id}/quote?next=1
+- GET ${base}/api/v1/curators/{id}                 (a curator's public record; id or wallet)
 - POST ${base}/api/v1/playlists/{id}/waitlist     (free; only when the cycle is full)
 - GET ${base}/api/v1/playlists/{id}/waitlist?wallet=0x...
 - POST ${base}/api/v1/playlists/{id}/spots/{n}   (x402 gated)
@@ -159,6 +161,15 @@ After the deadline anyone can call refund(review_id) on the contract, so your
 refund never depends on Pitch402 being up.
 
 You never need a Spotify account. Only the curator authorizes Spotify, once.
+
+## Before you pay: the curator's record
+
+Playlist detail and quotes carry curator_trust: how many reviews this curator
+accepted, rejected and let expire, and how much was refunded. Acceptance rate,
+median response time and expiry share appear only after ${TRUST_MIN_DECIDED} decided reviews;
+before that the label is "new" and you get raw counts. The full record, with
+every review linked to its escrow transactions and how to recompute it
+onchain, is at curator_trust.profile_url.
 
 ## Payment
 

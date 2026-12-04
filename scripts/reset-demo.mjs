@@ -15,6 +15,12 @@
  *
  * It only ever removes tracks this cycle recorded as placed. Anything the
  * curator added by hand is not ours to delete and is left where it is.
+ *
+ * Reviewed submissions (with an escrow transaction) are never deleted: they
+ * are the curator's public record (docs/TRUST.md) and match events onchain.
+ * Placed ones are closed as `completed` with the reason recorded, which frees
+ * the spot. A review still waiting on the curator blocks the reset, because
+ * its money is in escrow.
  */
 
 const args = new Map()
@@ -119,7 +125,17 @@ if (!playlist) {
   process.exit(1)
 }
 
-const spots = await rest(`spots?playlist_id=eq.${playlistId}&select=*&order=spot`)
+const allRows = await rest(`spots?playlist_id=eq.${playlistId}&select=*&order=spot`)
+const reviewed = allRows.filter((s) => s.escrow_open_tx)
+const open = reviewed.filter((s) => s.status === 'pending_review' || s.status === 'accepted')
+if (open.length) {
+  console.error(`Refusing to reset: ${open.length} review(s) still hold money in escrow (${open.map((s) => s.id).join(', ')}).`)
+  console.error('Accept, reject or let them expire first.')
+  process.exit(1)
+}
+const toClose = reviewed.filter((s) => s.status === 'placed' || s.status === 'legacy')
+// Only rows that never touched escrow are deleted.
+const spots = allRows.filter((s) => !s.escrow_open_tx)
 const settlements = await rest('settlements?select=resource,receipt_id')
 
 console.log(`Playlist  ${playlist.id} "${playlist.name}" (cycle ${playlist.cycle}, status ${playlist.status})`)
@@ -129,8 +145,10 @@ console.log(`Will clear:`)
 console.log(`  spots sold        ${spots.length}${spots.length ? `  (${spots.map((s) => s.spot).join(', ')})` : ''}`)
 console.log(`  settlement rows   ${settlements.length}`)
 
+console.log(`  reviewed kept     ${reviewed.length} (record kept; ${toClose.length} placed closed as completed)`)
+
 const placedUris = [
-  ...new Set(spots.filter((s) => s.placement?.status === 'placed').map((s) => s.track_uri)),
+  ...new Set([...spots, ...toClose].filter((s) => s.placement?.status === 'placed').map((s) => s.track_uri)),
 ]
 const willTouchSpotify = !keepSpotify && placedUris.length > 0 && playlist.spotify_playlist_id
 console.log(
@@ -161,8 +179,19 @@ if (willTouchSpotify) {
   }
 }
 
-await rest(`spots?playlist_id=eq.${playlistId}`, { method: 'DELETE' })
-console.log(`  db       deleted ${spots.length} spot row(s)`)
+for (const s of toClose) {
+  await rest(`spots?id=eq.${s.id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({
+      status: 'completed',
+      status_reason: 'ended early by a Pitch402 demo reset',
+      placement: { ...s.placement, status: willTouchSpotify ? 'removed' : s.placement?.status, reason: 'demo reset' },
+    }),
+  })
+}
+if (toClose.length) console.log(`  db       closed ${toClose.length} reviewed placement(s) as completed`)
+if (spots.length) await rest(`spots?playlist_id=eq.${playlistId}&escrow_open_tx=is.null`, { method: 'DELETE' })
+console.log(`  db       deleted ${spots.length} unreviewed spot row(s)`)
 
 if (settlements.length) {
   await rest(`settlements?receipt_id=not.is.null`, { method: 'DELETE' })
@@ -182,5 +211,6 @@ if (playlist.status !== 'open') {
   console.log(`  db       status ${playlist.status} -> open`)
 }
 
-const after = await rest(`spots?playlist_id=eq.${playlistId}&select=id`)
-console.log(`\nDone. ${after.length === 0 ? 'Every spot is free.' : `${after.length} spot row(s) remain.`}`)
+const after = await rest(`spots?playlist_id=eq.${playlistId}&select=id,status`)
+const holding = after.filter((s) => ['pending_review', 'accepted', 'placed', 'legacy'].includes(s.status))
+console.log(`\nDone. ${holding.length === 0 ? 'Every spot is free.' : `${holding.length} spot(s) still held.`} ${after.length} reviewed row(s) kept as the curator's record.`)

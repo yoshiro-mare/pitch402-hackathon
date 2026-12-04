@@ -15,7 +15,7 @@ The project owner made these before any code was written.
 |---|---|---|
 | When does a cycle end? | **A fixed 30 days from when it opens.** Buys close early if all 100 spots are taken, but placements run to the end date. | Terms become predictable and match the prices: 3m = 3 cycles, 1y = 12 cycles. |
 | When is a 3m or 1y curator paid? | **Everything at verification, as before.** | No contract change and no redeploy. PitchEscrow stays as audited and tested in steps 1–3. |
-| What if a curator removes a track early? | **A daily re-check and a public flag.** No money moves. | The escrow is already released, so a refund would need new money paths. A public record is honest and feeds step 5's trust signals. |
+| What if a curator removes a track early? | **A daily re-check and a public flag.** No money moves. | The escrow is already released, so a refund would need new money paths. A public record on the submission is honest. (Step 5 chose not to aggregate it into curator stats; see [TRUST.md](TRUST.md).) |
 | How does the waitlist work? | **Free to join, pay when the cycle opens.** Waitlisted wallets get the first 24 hours. | No money sits idle in escrow for a place in line, so there are no new refund paths. |
 
 ## Cycles
@@ -76,7 +76,8 @@ x402 settles. Nobody is charged.
   never cleared, even if the curator puts the track back. It is a record, not a status.
 - No money moves. The escrow released at verification, as the payout decision above requires. The
   flag is shown on the submission, in the curator's queue (`removed_early` count) and on the dashboard,
-  and step 5 will count it in public curator stats.
+  stays on that submission's public record. Step 5's curator stats deliberately do not aggregate it
+  ([TRUST.md](TRUST.md)).
 - Anyone can trigger a check of one submission with `POST /api/v1/submissions/{id}/verify`. On a
   placed submission, verify now runs a term check. The answer comes from Spotify, not from the caller.
 - Placements on a playlist whose Spotify connection is gone cannot be read, so they are counted as

@@ -79,6 +79,12 @@ export async function GET(req: NextRequest) {
           'Pay for a review of a spot. x402 gated; payTo is the escrow contract. Returns a submission in pending_review with its deadline.',
       },
       {
+        method: 'GET',
+        path: '/api/v1/curators/{id}',
+        description:
+          "A curator's public record by id or wallet: acceptance, response time, money reviewed/released/refunded, recent reviews with escrow transactions, and how to recompute onchain. Rates only after 10 decided reviews.",
+      },
+      {
         method: 'POST',
         path: '/api/v1/playlists/{id}/waitlist',
         description:

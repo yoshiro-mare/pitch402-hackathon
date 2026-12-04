@@ -2,6 +2,7 @@ import { type NextRequest } from 'next/server'
 import { baseUrl, json } from '@/lib/http'
 import { requireCurator, serializeCurator } from '@/lib/curator'
 import { curatorPlaylists, serializeCuratorPlaylist } from '@/lib/curator-playlists'
+import { trustSummary } from '@/lib/trust'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,6 +15,8 @@ export async function GET(req: NextRequest) {
   return json({
     curator: serializeCurator(r.auth.curator),
     authenticated_with: r.auth.kind,
+    // What artists and their agents see about you.
+    public_trust: await trustSummary(base, r.auth.curator.id),
     playlists: playlists.map((p) => serializeCuratorPlaylist(base, p)),
     links: {
       submissions: `${base}/api/v1/curator/submissions?status=pending_review`,

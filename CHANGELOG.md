@@ -2,6 +2,49 @@
 
 Written for: judges and reviewers of the Pitch402 submission.
 
+## v2, step 5: curator trust signals
+
+An artist pays a curator for a review, and before paying they should know how this curator treated the
+artists who paid before. Until now the API showed only follower counts. Step 5 publishes each curator's
+record and links every number to the escrow transactions behind it. The full design is in
+[docs/TRUST.md](docs/TRUST.md).
+
+### Decisions, made before building
+
+| Question | Decision | Why |
+|---|---|---|
+| Which signals? | Acceptance rate, response time, money record | What an artist risks: being ignored, waiting, or needing a refund. Term keeping stays on each submission rather than in an aggregate |
+| Source? | Pitch402's database, every review linked to its escrow transactions | Fast, and each counted review can be checked onchain |
+| Small samples? | Raw counts always; rates after 10 decided reviews, "New curator" before | 1 accepted out of 1 must not read as "100%" |
+| Where? | Public profile API, a block on playlist detail and quotes, the curator dashboard | Agents see it at the moment they decide to pay; curators see what artists see |
+
+### What changed and why
+
+| Change | Why |
+|---|---|
+| **`GET /api/v1/curators/{id}`** (account id or wallet, no auth). Counts, rates, median response time, expiry share, USDC reviewed/released/refunded/held, the 25 most recent reviews with escrow links, and a `verify` block naming every escrow contract and its events. | A public, checkable record. An agent can recompute the money record from chain events without trusting Pitch402. |
+| **`curator_trust` on playlist detail and quotes.** | The record sits in the same response an agent reads right before paying. |
+| **`public_trust` on `/curator/me` and a "Your public record" panel on the dashboard.** | Curators see exactly what artists see, including that letting reviews expire counts against them. |
+| **Expiries are their own number, not rejections.** Acceptance = accepted ÷ (accepted + rejected); `expired_share` = expired ÷ (decided + expired). | A curator who ignores reviews should not look the same as one who reads and declines them. |
+| **Each escrow deployment is listed with its own release event.** | v1 had no fee, so its `ReviewReleased` has a different signature. A recompute that knows only the v2 event misses v1 releases. Ours did, the first time. |
+| **`reset-demo` no longer deletes reviewed submissions.** It closes placed ones as `completed`, recording the reason, and refuses to run while a review still holds escrowed money. | A demo reset must not erase a curator's record or let it drift from the chain. |
+| **`npm run test:trust`: 13 checks in CI.** The curator flow gains 8 checks and the smoke test 4. | Counting rules, the threshold, medians, and money that always balances. |
+
+No contract change and no database migration.
+
+### Verification
+
+- `npm run test:trust` passes all 13 checks. `test:cycles` (42), `test:api` and `test:curator` all
+  pass on the in-memory store.
+- On the live Supabase data, the demo curator's profile shows 5 counted reviews: 2 accepted, 3
+  rejected, 2 USDC released and 3 refunded. It is labeled "New curator" with no rates.
+- **Onchain recompute**, from PitchEscrow events on both contracts through the public Blockscout API:
+  8 reviews opened, 2 released, 6 refunded, 0 still open. Every review the profile counts matches its
+  events. The chain has 3 more refunded reviews: step 1 test runs on v1, made with the in-memory store,
+  so they have no database row. Their money is back in the paying wallet. This is documented in
+  TRUST.md as the one way the record can differ: the database can show less than the chain, never
+  more.
+
 ## v2, step 4: cycles with real lengths, rollover, term checks and a waitlist
 
 Three product rules in the spec were not built:
@@ -19,7 +62,7 @@ Until now a cycle was only a number, a term changed only the price, and a full p
 |---|---|---|
 | When does a cycle end? | A fixed 30 days from when it opens | Predictable terms that match the prices: 3m = 3 cycles, 1y = 12 |
 | When is a 3m/1y curator paid? | All at verification, as before | No contract change; PitchEscrow stays as tested and deployed |
-| What if a curator removes a track early? | A daily re-check and a public flag; no money moves | Honest enforcement without new refund paths; feeds step 5's trust signals |
+| What if a curator removes a track early? | A daily re-check and a public flag; no money moves | Honest enforcement without new refund paths; the flag stays on each submission's public record |
 | How does the waitlist work? | Free to join; waitlisted wallets get the first 24 h of the next cycle, paying through x402 | No money held for a place in line, so nothing to refund |
 
 ### What changed and why

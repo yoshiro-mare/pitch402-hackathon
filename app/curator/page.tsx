@@ -31,7 +31,21 @@ type CuratorPlaylist = {
   pricing: { tiers: Tier[]; termMultipliers: Record<string, number> }
   spotify: { connected: boolean; playlist_url: string | null; followers: number | null; connect_url: string }
 }
-type Me = { curator: { id: string; wallet: string; name: string | null }; playlists: CuratorPlaylist[] }
+type Trust = {
+  label: string
+  counts?: { reviews: number; decided: number; accepted: number; rejected: number; expired_without_decision: number; in_progress: number }
+  acceptance_rate?: number | null
+  median_response_hours?: number | null
+  expired_share?: number | null
+  refunded_usdc?: string
+  note: string
+  profile_url?: string
+}
+type Me = {
+  curator: { id: string; wallet: string; name: string | null }
+  playlists: CuratorPlaylist[]
+  public_trust: Trust
+}
 type Submission = {
   submission_id: string
   playlist_id: string
@@ -172,6 +186,8 @@ export default function CuratorPage() {
         </div>
       </div>
       {notice && <Notice {...notice} />}
+
+      <PublicRecord trust={me.public_trust} />
 
       <Section title={`Review queue · ${open.length} open`}>
         {open.length === 0 && <p style={{ color: MUTED }}>Nothing waiting for you.</p>}
@@ -448,6 +464,35 @@ function CreatePlaylist({
 }
 
 // --- bits ----------------------------------------------------------------------
+
+/** What artists and their agents see about this curator before paying. */
+function PublicRecord({ trust }: { trust: Trust }) {
+  const c = trust.counts
+  const pct = (v: number | null | undefined) => (v === null || v === undefined ? '—' : `${Math.round(v * 100)}%`)
+  return (
+    <Section title={`Your public record · ${trust.label === 'new' ? 'New curator' : trust.label}`}>
+      {c && (
+        <div style={{ fontFamily: MONO, fontSize: 13, color: INK, lineHeight: 1.8 }}>
+          {c.accepted} accepted · {c.rejected} rejected · {c.expired_without_decision} expired without a decision ·{' '}
+          {c.in_progress} in progress
+          <br />
+          acceptance {pct(trust.acceptance_rate)} · median response{' '}
+          {trust.median_response_hours === null || trust.median_response_hours === undefined ? '—' : `${trust.median_response_hours} h`} ·
+          expired {pct(trust.expired_share)} · refunded {trust.refunded_usdc} USDC
+        </div>
+      )}
+      <div style={{ color: MUTED, fontSize: 13, marginTop: 6 }}>
+        {trust.note} Shown on your playlists and quotes, so artists see it before paying. Letting reviews expire
+        counts against you.{' '}
+        {trust.profile_url && (
+          <a style={{ color: ACCENT }} href={trust.profile_url} target="_blank" rel="noreferrer">
+            public profile API
+          </a>
+        )}
+      </div>
+    </Section>
+  )
+}
 
 function fmt(iso: string | null): string {
   if (!iso) return '—'

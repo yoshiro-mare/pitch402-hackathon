@@ -8,6 +8,7 @@ import { payTo } from '@/lib/x402'
 import { normalizeTrackUri, trackIdFrom } from '@/lib/track'
 import { SpotifyError, getTrack, serializeTrack } from '@/lib/spotify'
 import { cycleBlock, cycleEnd, lastCycleIfPlacedNow } from '@/lib/cycle'
+import { trustSummary } from '@/lib/trust'
 
 export const dynamic = 'force-dynamic'
 
@@ -158,7 +159,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     }
   }
 
-  const cycleInfo = await cycleBlock(base, playlist)
+  const [cycleInfo, curatorTrust] = await Promise.all([cycleBlock(base, playlist), trustSummary(base, playlist.curatorId)])
 
   return json({
     playlist_id: playlist.id,
@@ -166,6 +167,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     cycle_info: cycleInfo,
     spot,
     available: true,
+    // The curator's record, right before paying. Full history: curator_trust.profile_url.
+    curator_trust: curatorTrust,
     // Who can buy right now. During the waitlist priority window only
     // waitlisted wallets can; a payment from anyone else is refused before it settles.
     buyable_by: cycleInfo.priority_window ? 'waitlisted_wallets' : 'anyone',

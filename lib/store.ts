@@ -1232,3 +1232,13 @@ export const listWaitlist = (playlistId: string, cycle: number): Promise<Waitlis
 /** Mark a waitlist entry as used by a purchase, or give it back when that purchase did not settle. */
 export const setWaitlistClaim = (id: string, receiptId: string | null): Promise<void> =>
   backend().setWaitlistClaim(id, receiptId)
+
+/** Ids of the playlists a curator owns, without loading their inventory. */
+export async function playlistIdsForCurator(curatorId: string): Promise<string[]> {
+  if (!dbEnabled()) {
+    return [...state.playlists.values()].filter((p) => p.curatorId === curatorId).map((p) => p.id)
+  }
+  const { data, error } = await db().from('playlists').select('id').eq('curator_id', curatorId)
+  if (error) throw new Error(`playlistIdsForCurator: ${error.message}`)
+  return (data ?? []).map((row) => (row as { id: string }).id)
+}

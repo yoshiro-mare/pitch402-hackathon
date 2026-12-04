@@ -108,6 +108,13 @@ check('waitlist status is public', wl.status === 200 && wl.body?.next_cycle?.cyc
 check('waitlist never serves contact details', !JSON.stringify(wl.body).includes('contact'))
 check('waitlist refuses a bad wallet', (await get('/api/v1/playlists/demo/waitlist?wallet=nope')).status === 400)
 
+// --- curator trust (step 5) ---------------------------------------------------------
+const trust = demo.body?.curator_trust
+check('playlist detail carries a curator record', ['unclaimed', 'new', 'established'].includes(trust?.label), JSON.stringify(trust))
+check('a record never shows a rate before enough decisions', trust?.label === 'established' || !trust?.acceptance_rate)
+check('the record never mentions streams', !/stream/i.test(JSON.stringify(trust ?? {})))
+check('unknown curator profile is 404', (await get('/api/v1/curators/cur_nope')).status === 404)
+
 // --- review endpoints ------------------------------------------------------------
 check('unknown submission is 404', (await get('/api/v1/submissions/rcpt_nope')).status === 404)
 const accept401 = await fetch(`${base}/api/v1/submissions/rcpt_nope/accept`, { method: 'POST' })

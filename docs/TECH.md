@@ -189,7 +189,8 @@ through the API, so the demo page and `/llms.txt` follow any edit automatically.
 | **Foundry receipt contract** | Not started | One contract for inventory and receipts. No token, no AMM. Unit and fuzz tests, `slither`, then Base Sepolia. |
 | **Persistent state** | Built, unproven against a live project | Supabase/Postgres behind the same store API, with an in-memory fallback so local dev needs no setup. `unique (playlist_id, cycle, spot)` makes double-selling impossible. Needs one real Supabase project to prove. The contract, when it exists, becomes the source of truth for what was paid. |
 | **Cycle rollover** | Built (v2 step 4) | Fixed 30-day cycles, 3m/1y placements rolling over with their spot number, daily term checks with a public early-removal flag, and a free next-cycle waitlist with a 24-hour priority window. See [CYCLES.md](CYCLES.md). |
-| **Curator dashboard** | Not started | Spot, amount, term, added-at, follower count, receipt. Estimates only from curator-uploaded Spotify for Artists data, always labelled as estimates. |
+| **Curator dashboard** | Built (v2 steps 2–5) | `/curator`: wallet sign-in, review queue, prices, Spotify connect, agent keys, cycle end dates, and the curator's own public record. Estimates only from curator-uploaded Spotify for Artists data, always labelled as estimates (not built). |
+| **Trust signals** | Built (v2 step 5) | Public curator record: acceptance, response time, money reviewed/released/refunded, each review linked to its escrow transactions. Rates only after 10 decided reviews. See [TRUST.md](TRUST.md). |
 
 ### Why the unique constraint, not a check
 
