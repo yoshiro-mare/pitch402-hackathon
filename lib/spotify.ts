@@ -647,3 +647,32 @@ export function serializeTrack(track: SpotifyTrack) {
     url: track.url,
   }
 }
+
+/**
+ * Look up several tracks by URI, for list views such as the curator queue.
+ *
+ * Titles are resolved on read, never stored: a song name is not part of the
+ * payment record. Each distinct track is looked up once through getTrack (and
+ * its cache), a few at a time. A track Spotify cannot return right now maps to
+ * null, and the caller shows the URI instead; a list must not fail because one
+ * title could not be fetched.
+ */
+export async function lookupTracks(uris: string[], concurrency = 5): Promise<Map<string, SpotifyTrack | null>> {
+  const out = new Map<string, SpotifyTrack | null>()
+  const pending = [...new Set(uris)].filter((u) => u.startsWith('spotify:track:'))
+  if (!spotifyConfigured()) return out
+  let next = 0
+  async function worker() {
+    while (next < pending.length) {
+      const uri = pending[next++]
+      try {
+        out.set(uri, await getTrack(uri.slice('spotify:track:'.length)))
+      } catch (err) {
+        if (!(err instanceof SpotifyError)) throw err
+        out.set(uri, null)
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, pending.length) }, worker))
+  return out
+}

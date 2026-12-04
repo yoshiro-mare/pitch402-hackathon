@@ -3,6 +3,7 @@ import { baseUrl, error, json } from '@/lib/http'
 import { requireCurator } from '@/lib/curator'
 import { curatorPlaylists } from '@/lib/curator-playlists'
 import { serializeSubmission } from '@/lib/review'
+import { lookupTracks } from '@/lib/spotify'
 import { SUBMISSION_STATUSES, listSubmissions, type SubmissionStatus } from '@/lib/store'
 
 export const dynamic = 'force-dynamic'
@@ -30,10 +31,12 @@ export async function GET(req: NextRequest) {
   const byId = new Map(playlists.map((p) => [p.id, p]))
   const base = baseUrl(req)
   const now = Date.now()
-  const submissions = (await listSubmissions([...byId.keys()]))
-    .filter((s) => !status || s.status === status)
+  const rows = (await listSubmissions([...byId.keys()])).filter((s) => !status || s.status === status)
+  // Song title and artists, so the queue reads as music rather than spotify:track ids.
+  const tracks = await lookupTracks(rows.map((s) => s.trackUri))
+  const submissions = rows
     .map((s) => {
-      const out = serializeSubmission(base, s, byId.get(s.playlistId)!)
+      const out = serializeSubmission(base, s, byId.get(s.playlistId)!, tracks.get(s.trackUri) ?? null)
       // The list view does not refund lazily; flag what the next read or the cron will expire.
       const overdue = (s.status === 'pending_review' || s.status === 'accepted') && s.deadline && Date.parse(s.deadline) <= now
       return overdue ? { ...out, overdue: true } : out

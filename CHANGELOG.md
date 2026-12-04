@@ -2,6 +2,20 @@
 
 Written for: judges and reviewers of the Pitch402 submission.
 
+## Curator queue shows song names
+
+| Change | Why |
+|---|---|
+| **`GET /api/v1/curator/submissions` fills `track`** (name, artists, album, link) on every item. Each distinct track is looked up once from the Spotify catalog, a few at a time, through the existing short cache. | The queue served `track: null`, so the dashboard showed `spotify:track:…` ids instead of songs. A curator deciding on a paid review should see what they are reviewing. |
+| **One helper, `lookupTracks`, in `lib/spotify.ts`**, now also used by `GET /api/v1/submissions/{id}`. | The single-submission route already resolved the title; both now share one path. |
+| **A title Spotify cannot return right now leaves `track: null`** and the dashboard falls back to the URI. | The queue must not fail because one lookup did. Titles are resolved on read and never stored: a song name is not part of the payment record. |
+
+Checked against the production database: the demo curator's 6 submissions all show their title and artist.
+
+## Cleanup: test data removed from production
+
+Removed the 4 `flow-…` playlists and 8 unnamed curator accounts that `scripts/curator-flow.mjs` created during production test runs. None owned a submission, so no curator record or onchain-linked row was touched. `demo` and the demo curator remain.
+
 ## Build: fonts are committed to the repo
 
 | Change | Why |
