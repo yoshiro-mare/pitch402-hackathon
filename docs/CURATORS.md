@@ -97,3 +97,8 @@ development.
 `node scripts/curator-flow.mjs --base <url>` runs 32 checks with throwaway wallets and spends nothing:
 sign-in, nonce replay, wrong domain, forged signature, ownership refusals, pricing edits reaching public
 quotes, validation, agent key limits, revocation and sign-out.
+
+It creates one `flow-…` playlist and two curator accounts. Run against a deployment with
+`--env-file=.env.local` (the same database), it deletes them at the end, even when a check fails. It
+never deletes a playlist that has a submission, or a curator who owns a playlist or a submission.
+`--keep` leaves them in place. Against the in-memory store there is nothing to clean.

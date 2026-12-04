@@ -2,6 +2,16 @@
 
 Written for: judges and reviewers of the Pitch402 submission.
 
+## The curator test cleans up after itself
+
+| Change | Why |
+|---|---|
+| **`scripts/curator-flow.mjs` deletes the playlist and two curator accounts it created**, in a `finally` block so a failed check still cleans up. It works through the database (service role key from `.env.local`), not a public API. | Each production run left a `flow-…` playlist and curator accounts on the live site, where they showed up in the public playlist list and curator profiles. |
+| **Guards before every delete.** The playlist is deleted only if it has no submission; a curator only if it owns no playlist and no submission pays to its wallet. Only ids from this run are touched. If the playlist is not in the configured database, nothing is deleted. | Deleting a playlist cascades to its submissions, which are curator records linked to escrow transactions. A test must never erase one. |
+| **No delete endpoint was added.** | A public "delete playlist" would need a race-proof database guard (a migration) so a purchase in flight cannot be erased. Test cleanup does not justify new public surface. |
+
+Run on production: all checks passed, then the playlist and both curators were deleted; `demo` and the demo curator remained.
+
 ## Curator queue shows song names
 
 | Change | Why |
