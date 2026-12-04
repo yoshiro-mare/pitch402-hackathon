@@ -163,6 +163,28 @@ export const PAYMENT = NETWORKS[DEFAULT_NETWORK]
  */
 export const PAY_TO = process.env.PITCH402_PAY_TO ?? null
 
+/**
+ * The PitchEscrow contract on Base Sepolia. When set, buyers pay the contract
+ * instead of PAY_TO: the money is held until the curator accepts and the track
+ * is verified on their playlist, or refunded. See docs/ESCROW.md.
+ */
+export const ESCROW_ADDRESS = process.env.PITCH402_ESCROW_ADDRESS?.trim() || null
+
+/** How long a curator has to accept and get the track verified before the artist is refunded. */
+export const REVIEW_WINDOW_HOURS = 72
+
+/**
+ * Testing only: shorten the review window to this many minutes so the refund
+ * path can be exercised without waiting three days. Unset in any real deployment.
+ */
+export const REVIEW_WINDOW_OVERRIDE_MINUTES = Number(process.env.PITCH402_REVIEW_WINDOW_MINUTES) || null
+
+/**
+ * Where an accepted review pays out when the playlist has no wallet of its own.
+ * Per-curator wallets arrive with curator accounts (step 2).
+ */
+export const DEFAULT_CURATOR_WALLET = process.env.PITCH402_CURATOR_WALLET?.trim() || null
+
 export function isNetworkId(value: string): value is NetworkId {
   return value === 'base-sepolia' || value === 'hsk-testnet'
 }

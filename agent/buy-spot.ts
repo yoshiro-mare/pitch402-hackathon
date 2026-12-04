@@ -1,5 +1,5 @@
 /**
- * The buyer agent. It quotes a spot, pays the 402, and prints the receipt.
+ * The buyer agent. It quotes a spot, pays the 402 into escrow, and prints the submission.
  *
  *   node --env-file=.env.local agent/buy-spot.ts --next --track spotify:track:4cOdK2wGLETKBW3PvgPWqT
  *   node --env-file=.env.local agent/buy-spot.ts --spot 7 --term 3m --track <uri>
@@ -93,23 +93,14 @@ async function main() {
   const paymentHeader = res.headers.get('payment-response')
   const settlement = paymentHeader ? decodePaymentResponseHeader(paymentHeader) : null
 
-  console.log(`Bought spot ${body.spot} on "${body.playlist_name}" (cycle ${body.cycle})`)
-  console.log(`  paid      ${body.amount_paid} ${body.currency}, term ${body.term}`)
+  console.log(`Submitted for review: spot ${body.spot} on "${body.playlist_name}" (cycle ${body.cycle})`)
+  console.log(`  paid      ${body.amount_paid} ${body.currency}, term ${body.term}, held in escrow`)
   console.log(`  track     ${body.track_uri}`)
-  console.log(`  receipt   ${body.receipt_url}`)
-
-  // The thing the spot was actually bought for.
-  const placed = body.spotify ?? {}
-  if (placed.status === 'placed') {
-    console.log(`  spotify   on the playlist at position ${placed.position} — ${placed.playlist_url}`)
-  } else if (placed.status === 'failed') {
-    console.log(`  spotify   NOT placed: ${placed.error}`)
-    console.log(`            spot is paid for and held; retry with POST ${placed.retry_url}`)
-  } else {
-    console.log(`  spotify   not written: ${placed.reason}`)
-  }
+  console.log(`  status    ${body.status}: ${body.status_note}`)
+  console.log(`  deadline  ${body.deadline} (refunded to ${body.payer} if not verified on the playlist by then)`)
+  console.log(`  track it  ${body.submission_url}`)
   if (settlement && (settlement as any).transaction) {
-    console.log(`  tx        https://sepolia.basescan.org/tx/${(settlement as any).transaction}`)
+    console.log(`  payment   https://sepolia.basescan.org/tx/${(settlement as any).transaction}`)
   }
   console.log(`  next free ${body.next_free_spot ?? 'none — cycle is full'}`)
 }

@@ -474,6 +474,33 @@ export async function addTrackAt(
   )
 }
 
+/**
+ * Is this track on the playlist right now? This is the check that releases a
+ * curator's escrow, so it reads the playlist itself rather than trusting our
+ * own record of having added it.
+ *
+ * Needs the curator's own token: Spotify only lets a user read the items of
+ * playlists they own, and an app token gets no item list at all.
+ */
+export async function playlistHasTrack(
+  connection: Connection,
+  playlistId: string,
+  trackUri: string,
+): Promise<boolean> {
+  type Page = { items: { item?: { uri?: string } | null; track?: { uri?: string } | null }[]; next: string | null }
+  const id = encodeURIComponent(playlistId)
+  return withDialect(async (dialect) => {
+    // A Pitch402 cycle holds at most 100 spots plus whatever the curator had
+    // before, so a handful of pages covers any real playlist.
+    for (let offset = 0; offset < 2000; offset += 100) {
+      const page = await call<Page>(connection, `/playlists/${id}/${dialect}?limit=100&offset=${offset}`)
+      if (page.items.some((entry) => (entry.item ?? entry.track)?.uri === trackUri)) return true
+      if (!page.next) return false
+    }
+    return false
+  })
+}
+
 /** Remove every occurrence of a track. Used to undo a placement whose payment then failed. */
 export async function removeTrack(
   connection: Connection,

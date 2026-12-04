@@ -44,7 +44,8 @@ const TRANSFER_WITH_AUTHORIZATION: TypedDataInput = {
 
 async function main() {
   const privy = privyClient()
-  const payTo = env('PITCH402_PAY_TO')
+  // v2: buyers pay the escrow contract. Fall back to the v1 payout address.
+  const payTo = process.env.PITCH402_ESCROW_ADDRESS?.trim() || env('PITCH402_PAY_TO')
   // Spot 1 at the 1y term is the dearest thing on sale (10 x 10 = 100 USDC).
   // The default here covers a single cycle-term top spot and nothing grander.
   const maxUsdc = optionalEnv('PITCH402_AGENT_MAX_USDC') ?? '10'

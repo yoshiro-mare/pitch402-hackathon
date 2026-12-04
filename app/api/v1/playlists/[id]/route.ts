@@ -1,7 +1,9 @@
 import { type NextRequest } from 'next/server'
 import { USDC_DECIMALS } from '@/config/pitch402.config'
 import { baseUrl, error, json } from '@/lib/http'
-import { getPlaylist, nextFreeSpot, publicTerms, spotsRemaining, storageBackend } from '@/lib/store'
+import { activeSold, getPlaylist, nextFreeSpot, publicTerms, spotsRemaining, storageBackend } from '@/lib/store'
+import { escrowEnabled } from '@/lib/escrow'
+import { ESCROW_ADDRESS, REVIEW_WINDOW_HOURS } from '@/config/pitch402.config'
 import { priceFor } from '@/lib/pricing'
 import { networkSummaries } from '@/lib/networks'
 
@@ -25,7 +27,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     cycle: playlist.cycle,
     status: playlist.status,
     spots_per_cycle: playlist.spotsPerCycle,
-    spots_sold: playlist.sold.length,
+    spots_sold: activeSold(playlist).length,
     spots_remaining: spotsRemaining(playlist),
     next_free_spot: next,
     // Which backend answered. On 'supabase' the one-buyer-per-spot rule is a
@@ -38,6 +40,12 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       tiers,
       term_multipliers: termMultipliers,
       note: 'Price is snapshotted at payment. A paid spot is never repriced.',
+    },
+    review: {
+      model: 'refundable_review',
+      window_hours: REVIEW_WINDOW_HOURS,
+      escrow: escrowEnabled() ? ESCROW_ADDRESS : null,
+      note: `You pay for a review, not a guaranteed placement. USDC is held in escrow; the curator is paid only if they accept and the track is verified on their playlist within ${REVIEW_WINDOW_HOURS} hours. Otherwise you are refunded in full, to the wallet that paid.`,
     },
     payment: {
       protocol: 'x402',
@@ -59,11 +67,13 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
           ? `${base}/api/v1/curator/spotify/connect?playlist=${playlist.id}`
           : null,
       note: playlist.spotifyPlaylistId
-        ? 'Paid spots are written to this curator-owned playlist. Not a Spotify editorial playlist. The Spotify Web API reports no plays, saves, or royalties for a playlist, so none are shown.'
-        : 'No curator playlist is connected yet, so buying a spot records the sale but writes nothing to Spotify.',
+        ? 'Accepted tracks are added to this curator-owned playlist. Not a Spotify editorial playlist. The Spotify Web API reports no plays, saves, or royalties for a playlist, so none are shown.'
+        : 'No curator playlist is connected yet, so a review cannot be verified and would be refunded at its deadline.',
     },
-    sold: playlist.sold.map((s) => ({
+    sold: activeSold(playlist).map((s) => ({
       spot: s.spot,
+      status: s.status,
+      deadline: s.deadline,
       amount: s.amount,
       currency: 'USDC',
       term: s.term,
@@ -72,7 +82,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       track_uri: s.trackUri,
       spotify_status: s.placement.status,
       spotify_position: s.placement.position,
-      receipt_url: `${base}/api/v1/receipts/${s.receiptId}`,
+      receipt_url: `${base}/api/v1/submissions/${s.receiptId}`,
     })),
     links: {
       self: `${base}/api/v1/playlists/${playlist.id}`,

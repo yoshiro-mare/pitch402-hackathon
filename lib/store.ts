@@ -43,7 +43,39 @@ export type Placement = {
   reason: string | null
 }
 
+/**
+ * Where a paid review stands. The spot is held while a review is active and
+ * freed when it ends without a placement.
+ *
+ *   pending_review — paid and escrowed, the curator has not decided
+ *   accepted       — the curator said yes, the track is not verified on the playlist yet
+ *   placed         — verified on the playlist, escrow released to the curator
+ *   rejected       — the curator said no, the artist was refunded
+ *   expired        — the deadline passed without a verified placement, the artist was refunded
+ *   legacy         — sold under v1 (paid placement, no escrow)
+ */
+export type SubmissionStatus = 'pending_review' | 'accepted' | 'placed' | 'rejected' | 'expired' | 'legacy'
+
+/** Statuses that hold a spot. */
+export const ACTIVE_STATUSES: SubmissionStatus[] = ['pending_review', 'accepted', 'placed', 'legacy']
+
+export function isActive(status: SubmissionStatus): boolean {
+  return ACTIVE_STATUSES.includes(status)
+}
+
 export type SoldSpot = {
+  status: SubmissionStatus
+  /** wallet that paid, from the verified x402 payment. Refunds go here. */
+  payer: string | null
+  /** wallet the escrow pays when the review succeeds */
+  curatorWallet: string | null
+  /** when the escrow refunds the artist if no placement is verified, ISO */
+  deadline: string | null
+  escrowOpenTx: string | null
+  /** release (curator paid) or refund (artist paid back) transaction */
+  escrowCloseTx: string | null
+  decidedAt: string | null
+  statusReason: string | null
   spot: number
   /** price snapshotted at payment, in USDC's smallest unit */
   amountAtomic: string
@@ -91,6 +123,9 @@ export type Playlist = {
   cycle: number
   status: 'open' | 'full' | 'closed'
   spotsPerCycle: number
+  /** where accepted reviews pay out; falls back to PITCH402_CURATOR_WALLET */
+  curatorWallet: string | null
+  /** every submission this cycle, active or not. Use activeSold() for inventory. */
   sold: SoldSpot[]
 }
 
@@ -112,7 +147,18 @@ export type SellInput = {
   network: NetworkId
   paymentMethod: 'x402'
   paymentReference: string | null
+  payer: string | null
+  curatorWallet: string | null
+  deadline: string | null
 }
+
+/** Fields of a submission that change after the sale. */
+export type SubmissionPatch = Partial<
+  Pick<
+    SoldSpot,
+    'status' | 'payer' | 'curatorWallet' | 'deadline' | 'escrowOpenTx' | 'escrowCloseTx' | 'decidedAt' | 'statusReason'
+  >
+>
 
 export type SpotifyPlaylistMeta = {
   playlistId: string
@@ -139,6 +185,14 @@ function newReceiptId(): string {
 
 function buildReceipt(playlist: Playlist, input: SellInput, receiptId: string, addedAt: string): Receipt {
   return {
+    status: 'pending_review',
+    payer: input.payer,
+    curatorWallet: input.curatorWallet,
+    deadline: input.deadline,
+    escrowOpenTx: null,
+    escrowCloseTx: null,
+    decidedAt: null,
+    statusReason: null,
     spot: input.spot,
     amountAtomic: input.amountAtomic,
     amount: input.amount,
@@ -162,8 +216,13 @@ function buildReceipt(playlist: Playlist, input: SellInput, receiptId: string, a
 
 // --- pure reads over an already-loaded playlist -----------------------------
 
+/** Submissions that hold a spot right now. */
+export function activeSold(playlist: Playlist): SoldSpot[] {
+  return playlist.sold.filter((s) => isActive(s.status))
+}
+
 export function isTaken(playlist: Playlist, spot: number): boolean {
-  return playlist.sold.some((s) => s.spot === spot)
+  return playlist.sold.some((s) => s.spot === spot && isActive(s.status))
 }
 
 /** Lowest spot number still free in this cycle, or null when the cycle is full. */
@@ -175,7 +234,7 @@ export function nextFreeSpot(playlist: Playlist): number | null {
 }
 
 export function spotsRemaining(playlist: Playlist): number {
-  return playlist.spotsPerCycle - playlist.sold.length
+  return playlist.spotsPerCycle - activeSold(playlist).length
 }
 
 /**
@@ -247,6 +306,7 @@ function seed(): { playlists: Map<string, Playlist>; receipts: Map<string, Recei
     cycle: 1,
     status: 'open',
     spotsPerCycle: SPOTS_PER_CYCLE,
+    curatorWallet: null,
     sold: [],
   }
   return { playlists: new Map([[demo.id, demo]]), receipts: new Map() }
@@ -293,12 +353,28 @@ const memory = {
     return true
   },
 
-  async markReceiptSettled(receiptId: string, reference: string | null): Promise<boolean> {
+  async markReceiptSettled(receiptId: string, reference: string | null, payer: string | null): Promise<boolean> {
     const receipt = state.receipts.get(receiptId)
     if (!receipt) return false
     receipt.paymentReference = reference
     receipt.settled = true
+    if (payer) receipt.payer = payer
     return true
+  },
+
+  async updateSubmission(playlistId: string, receiptId: string, patch: SubmissionPatch): Promise<void> {
+    const playlist = state.playlists.get(playlistId)
+    const sold = playlist?.sold.find((s) => s.receiptId === receiptId)
+    if (sold) Object.assign(sold, patch)
+    const receipt = state.receipts.get(receiptId)
+    if (receipt && receipt !== sold) Object.assign(receipt, patch)
+    if (playlist && playlist.status !== 'closed') {
+      playlist.status = spotsRemaining(playlist) === 0 ? 'full' : 'open'
+    }
+  },
+
+  async listUnfinished(): Promise<Receipt[]> {
+    return [...state.receipts.values()].filter((r) => r.status === 'pending_review' || r.status === 'accepted')
   },
 
   async setPlacement(playlistId: string, receiptId: string, placement: Placement): Promise<void> {
@@ -344,6 +420,7 @@ type PlaylistRow = {
   spotify_followers: number | null
   spotify_base_offset: number
   spotify_connected_at: string | null
+  curator_wallet: string | null
 }
 
 type SpotRow = {
@@ -362,10 +439,26 @@ type SpotRow = {
   settled: boolean
   added_at: string
   placement: Placement
+  status: SubmissionStatus
+  payer: string | null
+  curator_wallet: string | null
+  deadline: string | null
+  escrow_open_tx: string | null
+  escrow_close_tx: string | null
+  decided_at: string | null
+  status_reason: string | null
 }
 
 function toSold(row: SpotRow): SoldSpot {
   return {
+    status: row.status,
+    payer: row.payer,
+    curatorWallet: row.curator_wallet,
+    deadline: row.deadline,
+    escrowOpenTx: row.escrow_open_tx,
+    escrowCloseTx: row.escrow_close_tx,
+    decidedAt: row.decided_at,
+    statusReason: row.status_reason,
     spot: row.spot,
     amountAtomic: row.amount_atomic,
     amount: row.amount,
@@ -408,13 +501,14 @@ function toPlaylist(row: PlaylistRow, sold: SoldSpot[]): Playlist {
     cycle: row.cycle,
     status: row.status as Playlist['status'],
     spotsPerCycle: row.spots_per_cycle,
+    curatorWallet: row.curator_wallet,
     sold: [...sold].sort((a, b) => a.spot - b.spot),
   }
 }
 
 /** Recompute `full` from what is actually sold, rather than tracking a counter. */
 async function syncStatus(playlist: Playlist): Promise<void> {
-  const next = playlist.sold.length >= playlist.spotsPerCycle ? 'full' : 'open'
+  const next = spotsRemaining(playlist) <= 0 ? 'full' : 'open'
   if (playlist.status === 'closed' || playlist.status === next) return
   playlist.status = next
   await db().from('playlists').update({ status: next }).eq('id', playlist.id)
@@ -474,6 +568,10 @@ const postgres = {
         settled: false,
         added_at: receipt.addedAt,
         placement: receipt.placement,
+        status: receipt.status,
+        payer: receipt.payer,
+        curator_wallet: receipt.curatorWallet,
+        deadline: receipt.deadline,
       })
       .select()
       .single()
@@ -500,10 +598,10 @@ const postgres = {
     return true
   },
 
-  async markReceiptSettled(receiptId: string, reference: string | null): Promise<boolean> {
+  async markReceiptSettled(receiptId: string, reference: string | null, payer: string | null): Promise<boolean> {
     const { data, error } = await db()
       .from('spots')
-      .update({ settled: true, payment_reference: reference })
+      .update({ settled: true, payment_reference: reference, ...(payer ? { payer } : {}) })
       .eq('id', receiptId)
       .select()
     if (error) throw new Error(`markReceiptSettled: ${error.message}`)
@@ -513,6 +611,30 @@ const postgres = {
   async setPlacement(_playlistId: string, receiptId: string, placement: Placement): Promise<void> {
     const { error } = await db().from('spots').update({ placement }).eq('id', receiptId)
     if (error) throw new Error(`setPlacement: ${error.message}`)
+  },
+
+  async updateSubmission(playlistId: string, receiptId: string, patch: SubmissionPatch): Promise<void> {
+    const row: Record<string, unknown> = {}
+    if (patch.status !== undefined) row.status = patch.status
+    if (patch.payer !== undefined) row.payer = patch.payer
+    if (patch.curatorWallet !== undefined) row.curator_wallet = patch.curatorWallet
+    if (patch.deadline !== undefined) row.deadline = patch.deadline
+    if (patch.escrowOpenTx !== undefined) row.escrow_open_tx = patch.escrowOpenTx
+    if (patch.escrowCloseTx !== undefined) row.escrow_close_tx = patch.escrowCloseTx
+    if (patch.decidedAt !== undefined) row.decided_at = patch.decidedAt
+    if (patch.statusReason !== undefined) row.status_reason = patch.statusReason
+    const { error } = await db().from('spots').update(row).eq('id', receiptId)
+    if (error) throw new Error(`updateSubmission: ${error.message}`)
+    if (patch.status !== undefined) {
+      const playlist = await postgres.getPlaylist(playlistId)
+      if (playlist) await syncStatus(playlist)
+    }
+  },
+
+  async listUnfinished(): Promise<Receipt[]> {
+    const { data, error } = await db().from('spots').select('*').in('status', ['pending_review', 'accepted'])
+    if (error) throw new Error(`listUnfinished: ${error.message}`)
+    return (data ?? []).map((row) => toReceipt(row as SpotRow))
   },
 
   async attachSpotifyPlaylist(playlistId: string, meta: SpotifyPlaylistMeta): Promise<Playlist | null> {
@@ -580,8 +702,18 @@ export const releaseSpot = (playlistId: string, receiptId: string): Promise<bool
   backend().releaseSpot(playlistId, receiptId)
 
 /** Record the settlement transaction once the facilitator confirms it. */
-export const markReceiptSettled = (receiptId: string, reference: string | null): Promise<boolean> =>
-  backend().markReceiptSettled(receiptId, reference)
+export const markReceiptSettled = (
+  receiptId: string,
+  reference: string | null,
+  payer: string | null = null,
+): Promise<boolean> => backend().markReceiptSettled(receiptId, reference, payer)
+
+/** Move a submission through its review lifecycle. */
+export const updateSubmission = (playlistId: string, receiptId: string, patch: SubmissionPatch): Promise<void> =>
+  backend().updateSubmission(playlistId, receiptId, patch)
+
+/** Submissions still waiting on the curator or on verification, across every playlist. */
+export const listUnfinished = (): Promise<Receipt[]> => backend().listUnfinished()
 
 /** Record the outcome of a Spotify write against the sale. */
 export const setPlacement = (playlistId: string, receiptId: string, placement: Placement): Promise<void> =>

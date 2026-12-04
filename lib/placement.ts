@@ -149,10 +149,10 @@ export function serializePlacement(placement: Placement, playlist: Playlist, bas
     placed_at: placement.placedAt,
     error: placement.error,
     reason: placement.reason,
-    retry_url: placement.status === 'placed' ? null : `${base}/api/v1/receipts/${receiptId}/place`,
+    verify_url: placement.status === 'placed' ? null : `${base}/api/v1/submissions/${receiptId}/verify`,
     note:
       placement.status === 'placed'
         ? 'Added to the curator’s own Spotify playlist. Not a Spotify editorial playlist. The Spotify Web API reports no plays, saves, or royalties for a playlist, so none are shown.'
-        : 'The spot is paid for and held. The track is not on the playlist yet — POST the retry URL to try the Spotify write again.',
+        : 'Not on the playlist yet. The track is added when the curator accepts; POST verify_url once it is there to release the escrow.',
   }
 }

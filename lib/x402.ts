@@ -1,7 +1,10 @@
 import { HTTPFacilitatorClient, x402ResourceServer } from '@x402/core/server'
 import { ExactEvmScheme } from '@x402/evm/exact/server'
-import { NETWORKS, PAY_TO, type NetworkConfig, type NetworkId } from '@/config/pitch402.config'
-import { markReceiptSettled } from '@/lib/store'
+import { ESCROW_ADDRESS, NETWORKS, PAY_TO, type NetworkConfig, type NetworkId } from '@/config/pitch402.config'
+import { getReceipt, markReceiptSettled } from '@/lib/store'
+import { escrowEnabled } from '@/lib/escrow'
+import { selfFacilitator, selfFacilitatorEnabled } from '@/lib/facilitator'
+import { openEscrow } from '@/lib/review'
 import { db, dbEnabled } from '@/lib/db'
 
 type X402Globals = {
@@ -46,7 +49,10 @@ function buildServer(): x402ResourceServer {
   // Every settleable network today shares one facilitator; the first is used
   // as the client, and each network registers the exact-EVM scheme.
   const facilitatorUrl = live[0]?.facilitator ?? 'https://x402.org/facilitator'
-  const server = new x402ResourceServer(new HTTPFacilitatorClient({ url: facilitatorUrl }))
+  const facilitator = selfFacilitatorEnabled()
+    ? selfFacilitator(live.map((n) => n.chain))
+    : new HTTPFacilitatorClient({ url: facilitatorUrl })
+  const server = new x402ResourceServer(facilitator)
 
   for (const network of live) {
     server.register(network.chain, new ExactEvmScheme())
@@ -59,8 +65,18 @@ function buildServer(): x402ResourceServer {
     if (!resource) return
     const receiptId = await takePendingSettlement(resource)
     if (!receiptId) return
-    const result = context.result as { success?: boolean; transaction?: string } | undefined
-    await markReceiptSettled(receiptId, result?.transaction ?? null)
+    const result = context.result as { success?: boolean; transaction?: string; payer?: string } | undefined
+    // The payer comes from the facilitator's settlement, so the refund address
+    // is the wallet that actually paid, not anything the caller claimed.
+    await markReceiptSettled(receiptId, result?.transaction ?? null, result?.payer ?? null)
+    // The USDC is now in the escrow contract, unallocated. Allocate it to this
+    // review. Never throws: a failed open is recorded and retried by reconcile().
+    try {
+      const receipt = await getReceipt(receiptId)
+      if (receipt) await openEscrow(receipt)
+    } catch (err) {
+      console.error('escrow open after settlement failed', err)
+    }
   })
 
   return server
@@ -148,8 +164,10 @@ export function ensureX402Ready(): Promise<void> {
 
 /** A payout address must be configured before we can quote a real payment. */
 export function payTo(): string | null {
-  if (!PAY_TO) return null
-  const value = PAY_TO.trim()
+  // With escrow configured, buyers pay the contract, never a wallet.
+  const target = escrowEnabled() ? ESCROW_ADDRESS : PAY_TO
+  if (!target) return null
+  const value = target.trim()
   return /^0x[0-9a-fA-F]{40}$/.test(value) ? value : null
 }
 

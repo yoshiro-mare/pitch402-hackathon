@@ -1,4 +1,5 @@
--- Pitch402 schema. Run once in the Supabase SQL editor.
+-- Pitch402 schema. Run once in the Supabase SQL editor, then every file in
+-- supabase/migrations/ in order.
 --
 -- Everything here is reached only by the server, with the service role key.
 -- Row Level Security is on for every table and no policy is granted, so the

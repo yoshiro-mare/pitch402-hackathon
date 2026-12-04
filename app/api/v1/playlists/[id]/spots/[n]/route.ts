@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { withX402 } from '@x402/next'
+import { decodePaymentSignatureHeader } from '@x402/core/http'
 import {
   DEFAULT_TERM,
   isValidTerm,
@@ -20,7 +21,8 @@ import {
   type Receipt,
 } from '@/lib/store'
 import { normalizeTrackUri, trackIdFrom } from '@/lib/track'
-import { placeTrack, serializePlacement, unplaceTrack } from '@/lib/placement'
+import { curatorWalletFor, reviewDeadline, serializeSubmission } from '@/lib/review'
+import { escrowEnabled } from '@/lib/escrow'
 import { acceptsList, resolveNetwork } from '@/lib/networks'
 import { SpotifyError, getTrack, serializeTrack, spotifyConfigured, type SpotifyTrack } from '@/lib/spotify'
 import {
@@ -146,6 +148,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   const purchase = { spot, trackUri, buyer, term, price, network, track }
 
+  // Escrow pays the curator's wallet on success. Without one there is nobody
+  // to pay, so refuse before any money moves.
+  if (escrowEnabled() && !curatorWalletFor(playlist)) {
+    return error(503, 'curator_wallet_missing', 'This playlist has no payout wallet, so reviews cannot be opened yet.', {
+      hint: 'Set PITCH402_CURATOR_WALLET, or a curator_wallet on the playlist.',
+    })
+  }
+
   // Advertised network with no facilitator: say so plainly instead of issuing
   // payment requirements nobody can settle.
   if (!canSettle(network)) {
@@ -206,7 +216,7 @@ async function paidPost(
       const taken = await takenResponse(base, playlist, purchase.spot, purchase.term).json()
       return NextResponse.json(taken, { status: 409 })
     }
-    const response = await settle(base, playlist, purchase)
+    const response = await settle(base, playlist, purchase, payerFrom(req))
     const payload = (await response.clone().json()) as { receipt_id?: string }
     receiptId = payload.receipt_id ?? null
     if (receiptId) await rememberPendingSettlement(resource, receiptId)
@@ -234,12 +244,7 @@ async function paidPost(
         // Payment verified but settlement failed: give the spot back rather
         // than holding it against money that never moved.
         settlementFailedResponseBody: (_context, result) => {
-          // Money never moved, so the track must not stay on the playlist
-          // either. Best effort, and the sale is released regardless.
-          if (receiptId) {
-            void unplaceTrack(playlist, purchase.trackUri)
-            void releaseSpot(playlist.id, receiptId)
-          }
+          if (receiptId) void releaseSpot(playlist.id, receiptId)
           return {
             contentType: 'application/json',
             body: {
@@ -266,7 +271,7 @@ async function paidPost(
 }
 
 /** Take the spot and build the receipt, once a payment has been verified. */
-async function settle(base: string, playlist: Playlist, purchase: Purchase): Promise<Response> {
+async function settle(base: string, playlist: Playlist, purchase: Purchase, payer: string | null): Promise<Response> {
   let receipt: Receipt
   try {
     receipt = await sellSpot(playlist, {
@@ -279,6 +284,11 @@ async function settle(base: string, playlist: Playlist, purchase: Purchase): Pro
       network: purchase.network.id,
       paymentMethod: 'x402',
       paymentReference: null,
+      // Refunds go to the wallet that signed the payment. The settlement hook
+      // confirms it from the facilitator's answer.
+      payer,
+      curatorWallet: curatorWalletFor(playlist),
+      deadline: reviewDeadline(),
     })
   } catch (err) {
     if (err instanceof SpotTakenError) {
@@ -287,17 +297,30 @@ async function settle(base: string, playlist: Playlist, purchase: Purchase): Pro
     throw err
   }
 
-  // The payment is good and the spot is taken. Now do the thing the buyer
-  // actually paid for: put the track on the curator's Spotify playlist. This
-  // is awaited so the response reports what really happened rather than a
-  // promise to try later, and it never throws — a failed write leaves the spot
-  // paid for and retryable.
-  await placeTrack(playlist, receipt)
+  // The spot is held for review. Nothing is written to Spotify until the
+  // curator accepts; the escrow is opened once x402 settles, right after this
+  // handler returns.
+  return json(
+    {
+      ...serializeSubmission(base, receipt, playlist, purchase.track),
+      next_free_spot: nextFreeSpot(playlist),
+      note: 'Escrow opens as soon as the payment settles, within this request. GET submission_url for the onchain transactions.',
+    },
+    { status: 201, headers: { location: `${base}/api/v1/submissions/${receipt.id}` } },
+  )
+}
 
-  return json(serializeReceipt(base, receipt, playlist, purchase.track), {
-    status: 201,
-    headers: { location: `${base}/api/v1/receipts/${receipt.id}` },
-  })
+/** The wallet that signed the x402 payment, read from the verified payment header. */
+function payerFrom(req: NextRequest): string | null {
+  const header = req.headers.get('payment-signature') ?? req.headers.get('x-payment')
+  if (!header) return null
+  try {
+    const payload = decodePaymentSignatureHeader(header) as { payload?: { authorization?: { from?: unknown } } }
+    const from = payload.payload?.authorization?.from
+    return typeof from === 'string' && /^0x[0-9a-fA-F]{40}$/.test(from) ? from : null
+  } catch {
+    return null
+  }
 }
 
 function parseBody(raw: string): Record<string, unknown> | null {
@@ -354,6 +377,11 @@ function quoteBody(base: string, playlist: Playlist, purchase: Purchase, address
     },
     track: purchase.track ? serializeTrack(purchase.track) : null,
     quote_url: `${base}/api/v1/playlists/${playlist.id}/quote?spot=${purchase.spot}&term=${purchase.term}&network=${purchase.network.id}`,
+    review: {
+      model: 'refundable_review',
+      deadline_hours: 72,
+      note: 'You pay for a review, not a guaranteed placement. USDC is held in escrow and released to the curator only if the track is verified on their playlist before the deadline; otherwise it is refunded to the paying wallet.',
+    },
     note: 'Price is snapshotted at payment. A paid spot is never repriced.',
   }
 }
@@ -388,36 +416,4 @@ function settlementUnavailableResponse(base: string, playlist: Playlist, purchas
     },
     { status: 402 },
   )
-}
-
-function serializeReceipt(base: string, receipt: Receipt, playlist: Playlist, track: SpotifyTrack | null) {
-  return {
-    receipt_id: receipt.id,
-    receipt_url: `${base}/api/v1/receipts/${receipt.id}`,
-    playlist_id: receipt.playlistId,
-    playlist_name: playlist.name,
-    cycle: receipt.cycle,
-    spot: receipt.spot,
-    term: receipt.term,
-    track_uri: receipt.trackUri,
-    track: track ? serializeTrack(track) : null,
-    buyer: receipt.buyer,
-    amount_paid: receipt.amount,
-    amount_paid_atomic: receipt.amountAtomic,
-    currency: receipt.currency,
-    decimals: receipt.decimals,
-    payment: {
-      method: receipt.paymentMethod,
-      reference: receipt.paymentReference,
-      network: receipt.network,
-      network_name: networkFor(receipt.network).name,
-      chain: networkFor(receipt.network).chain,
-      settled: receipt.settled,
-      note: 'Verified by the x402 facilitator. Settlement completes after this response; the transaction hash lands on the receipt and in the PAYMENT-RESPONSE header.',
-    },
-    added_at: receipt.addedAt,
-    spotify: serializePlacement(receipt.placement, playlist, base, receipt.id),
-    next_free_spot: nextFreeSpot(playlist),
-    playlist_url: `${base}/api/v1/playlists/${playlist.id}`,
-  }
 }
