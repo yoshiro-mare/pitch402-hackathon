@@ -1,0 +1,98 @@
+/**
+ * Smoke test of the public, agent-facing API. Spends nothing and needs no
+ * secrets: it reads the discovery documents, quotes, and asks for a spot
+ * without paying, then checks the x402 challenge matches the quote.
+ *
+ *   node scripts/api-smoke.mjs [--base http://localhost:3000]
+ *
+ * CI runs it against a production build with the in-memory store.
+ */
+const i = process.argv.indexOf('--base')
+const base = (i >= 0 ? process.argv[i + 1] : 'http://localhost:3000').replace(/\/$/, '')
+const TRACK = 'spotify:track:4cOdK2wGLETKBW3PvgPWqT'
+
+let failures = 0
+function check(name, ok, detail = '') {
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : `  ${detail}`}`)
+  if (!ok) failures += 1
+}
+
+async function get(path) {
+  const res = await fetch(`${base}${path}`)
+  const text = await res.text()
+  let body = null
+  try {
+    body = JSON.parse(text)
+  } catch {}
+  return { status: res.status, body, text, headers: res.headers }
+}
+
+async function buy(spot, query = '', body = { track_uri: TRACK }) {
+  const res = await fetch(`${base}/api/v1/playlists/demo/spots/${spot}${query}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  return { status: res.status, body: await res.json().catch(() => ({})), headers: res.headers }
+}
+
+// --- discovery ---------------------------------------------------------------
+const agent = await get('/.well-known/agent.json')
+check('agent.json is served', agent.status === 200 && Array.isArray(agent.body?.endpoints), String(agent.status))
+check('agent.json describes curator auth', agent.body?.curator_auth?.scheme === 'Bearer')
+const llms = await get('/llms.txt')
+check('llms.txt is served', llms.status === 200 && llms.text.includes('/api/v1/playlists'))
+check('llms.txt says onchain, never on-chain', !/on-chain/i.test(llms.text))
+const skill = await get('/skill.md')
+check('skill.md is served', skill.status === 200 && skill.text.includes('Never assume a price'))
+for (const page of ['/', '/agents', '/curator']) {
+  check(`page ${page} renders`, (await get(page)).status === 200)
+}
+
+// --- playlists and quotes ------------------------------------------------------
+const list = await get('/api/v1/playlists')
+check('playlists list includes demo', list.status === 200 && list.body?.playlists?.some((p) => p.id === 'demo'))
+const demo = await get('/api/v1/playlists/demo')
+check('playlist detail has 100 spots and tiers', demo.body?.spots_per_cycle === 100 && demo.body?.pricing?.tiers?.length === 4)
+check('missing playlist is 404', (await get('/api/v1/playlists/nope-nope')).status === 404)
+
+const q1 = await get('/api/v1/playlists/demo/quote?spot=1')
+check('spot 1 costs 10 USDC by default', q1.body?.price?.amount === '10', JSON.stringify(q1.body?.price))
+const q50 = await get('/api/v1/playlists/demo/quote?spot=50&term=3m')
+check('3-month term multiplies by 3', q50.body?.price?.amount === '3', JSON.stringify(q50.body?.price))
+const next = await get('/api/v1/playlists/demo/quote?next=1')
+check('next=1 returns a free spot', Number.isInteger(next.body?.spot))
+check('spot 0 is refused', (await get('/api/v1/playlists/demo/quote?spot=0')).status === 400)
+check('spot 101 is refused', (await get('/api/v1/playlists/demo/quote?spot=101')).status === 400)
+check('unknown term is refused', (await get('/api/v1/playlists/demo/quote?spot=5&term=forever')).status === 400)
+
+// --- the x402 challenge --------------------------------------------------------
+const challenge = await buy(50)
+check('unpaid buy answers 402', challenge.status === 402, String(challenge.status))
+const header = challenge.headers.get('payment-required')
+let required = null
+try {
+  required = JSON.parse(Buffer.from(header ?? '', 'base64').toString())
+} catch {}
+const accept = required?.accepts?.[0]
+check('402 carries a payment-required header', !!accept, header ?? 'none')
+check('x402 amount equals the quote (1 USDC, atomic)', accept?.amount === '1000000', accept?.amount)
+check('x402 network is Base Sepolia', accept?.network === 'eip155:84532', accept?.network)
+check('x402 asset is Base Sepolia USDC', accept?.asset?.toLowerCase() === '0x036cbd53842c5426634e7929541ec2318f3dcf7e', accept?.asset)
+
+check('malformed track is refused before payment', (await buy(51, '', { track_uri: 'not a track' })).status === 400)
+const hsk = await buy(52, '?network=hsk-testnet')
+check('HashKey testnet is advertised but not settled', hsk.status === 402 && hsk.body?.error === 'settlement_unavailable_on_network', JSON.stringify(hsk.body).slice(0, 200))
+
+// --- review endpoints ------------------------------------------------------------
+check('unknown submission is 404', (await get('/api/v1/submissions/rcpt_nope')).status === 404)
+const accept401 = await fetch(`${base}/api/v1/submissions/rcpt_nope/accept`, { method: 'POST' })
+check('accept without a curator token is 401', accept401.status === 401)
+
+// --- CORS for browser agents -------------------------------------------------------
+const pre = await fetch(`${base}/api/v1/curator/me`, { method: 'OPTIONS' })
+check('CORS preflight allows bearer auth', (pre.headers.get('access-control-allow-headers') ?? '').includes('authorization'))
+check('CORS exposes the x402 headers', (challenge.headers.get('access-control-expose-headers') ?? '').includes('payment-required'))
+
+console.log(failures ? `\n${failures} FAILED` : '\nall passed')
+process.exit(failures ? 1 : 0)

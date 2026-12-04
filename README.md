@@ -1,12 +1,16 @@
 # Pitch402
 
+[![CI](https://github.com/yoshiro-mare/pitch402-hackathon/actions/workflows/ci.yml/badge.svg)](https://github.com/yoshiro-mare/pitch402-hackathon/actions/workflows/ci.yml)
+
 **Paid playlist pitching that an AI agent can complete on its own, with no human in the loop.**
 
 > **v2:** a payment now buys a **refundable review**, not a guaranteed placement. USDC is held in the
-> [PitchEscrow](https://sepolia.basescan.org/address/0x3511608cf001a4391c70aa8454b81193247fdaA0) contract
-> and released to the curator only when the track is verified on their playlist within 72 hours;
-> otherwise the artist is refunded. What changed and why: [CHANGELOG.md](CHANGELOG.md). Design:
-> [docs/ESCROW.md](docs/ESCROW.md).
+> [PitchEscrow](https://sepolia.basescan.org/address/0x80E20fCa66bd62E5872d98109715260993EDdb13) contract
+> and released to the curator, less a 10% platform fee, only when the track is verified on their
+> playlist within 72 hours; otherwise the artist is refunded in full. Curators sign in with their wallet
+> at `/curator`, set their own prices and give their own agent an API key. What changed and why:
+> [CHANGELOG.md](CHANGELOG.md). Design: [docs/ESCROW.md](docs/ESCROW.md),
+> [docs/CURATORS.md](docs/CURATORS.md).
 
 A curator opens a playlist with 100 numbered spots. An artist — or the agent working on their behalf —
 buys a spot with USDC over [x402](https://x402.org), the HTTP 402 payment protocol, on Base Sepolia or
@@ -124,6 +128,23 @@ own. Existing tracks stay where they are and paid spots are ordered after them.
 
 Without this, buying still works: the sale is recorded and the receipt reports
 `spotify.status: "skipped"` rather than claiming a placement that did not happen.
+
+---
+
+## Tests
+
+Every push to `main` and every pull request runs [CI](.github/workflows/ci.yml). It needs no secrets and
+touches no real chain or database.
+
+| Suite | What it proves | Run locally |
+|---|---|---|
+| Contracts | 85 unit and fuzz tests plus invariants for PitchEscrow: escrow accounting, fee math, deadlines, access control, reentrancy | `cd contracts && ./install-deps.sh && forge test` |
+| Typecheck and build | The app compiles and builds for production | `npx tsc --noEmit && npx next build` |
+| Public agent API | Discovery docs, quotes, input validation, and that the x402 challenge charges exactly the quoted price on Base Sepolia USDC | `npm run test:api` against a running app |
+| Curator API | Wallet sign-in, replay and forgery refusals, ownership, pricing edits, agent key limits, sign-out | `npm run test:curator` against a running app |
+
+Both API suites use throwaway wallets and spend nothing. Point them at any deployment with
+`BASE=https://… npm run test:api`.
 
 ---
 

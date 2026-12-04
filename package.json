@@ -8,6 +8,9 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
+    "test:contracts": "cd contracts && forge test",
+    "test:api": "node scripts/api-smoke.mjs --base ${BASE:-http://localhost:3000}",
+    "test:curator": "node scripts/curator-flow.mjs --base ${BASE:-http://localhost:3000}",
     "agent:setup": "node --env-file=.env.local agent/setup-wallet.ts",
     "agent:buy": "node --env-file=.env.local agent/buy-spot.ts"
   },

@@ -2,6 +2,23 @@
 
 Written for: judges and reviewers of the Pitch402 submission.
 
+## v2, step 3: tests and CI
+
+The contract had strong tests and the API had test scripts, but nothing ran them automatically, and a
+fresh clone could not build the contracts at all: their Solidity dependencies were never committed.
+
+| Change | Why |
+|---|---|
+| **GitHub Actions CI on every push and pull request.** Two jobs: contracts (`forge fmt --check`, build, 86 tests) and app (typecheck, production build, then both API suites against the built app). | A broken commit now shows a red check on GitHub instead of reaching users. Judges can see the checks pass. |
+| **CI needs no secrets.** The app runs on the in-memory store with no escrow and no Spotify; contracts run in Foundry's local EVM. | Secrets never go to CI, and pull requests from forks can be tested safely. |
+| **`contracts/install-deps.sh` pins OpenZeppelin 5.7.0 and forge-std 1.17.0.** | `contracts/lib` is gitignored, so a fresh clone had nothing to compile against. The script restores exactly the versions the tests and the deployed contract used. |
+| **New `scripts/api-smoke.mjs`: 32 checks of the public agent API.** | Discovery documents, quotes, input validation, the HashKey network refusal, CORS, and that the x402 challenge charges exactly the quoted amount in Base Sepolia USDC. |
+| **`npm run test:api`, `test:curator`, `test:contracts`.** | One command per suite, and the API suites run against any deployment with `BASE=…`. |
+
+Verified before pushing: a fresh clone with no `.env.local`, a clean `npm ci`, a production build, and
+both API suites (64 checks) all pass. The contracts install from the pinned versions and all 86 tests
+pass.
+
 ## v2, step 2: curator accounts, a platform fee and per-playlist prices
 
 Step 1 ran every curator action through one shared server token and paid every review to one wallet set

@@ -1,0 +1,71 @@
+# Runs on every push to main and every pull request. A red check here means
+# the commit should not ship. Needs no secrets: contracts are tested in
+# Foundry's local EVM, and the app is built and tested with the in-memory
+# store, no escrow and no Spotify. Nothing touches a real chain or database.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts:
+    name: Contracts (forge fmt, build, test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@v7
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.10.1
+      - name: Install pinned Solidity dependencies
+        run: ./install-deps.sh
+      - run: forge fmt --check
+      - run: forge build --sizes
+      - name: Unit, fuzz and invariant tests
+        run: forge test -vvv
+
+  app:
+    name: App (typecheck, build, API tests)
+    runs-on: ubuntu-latest
+    env:
+      NEXT_TELEMETRY_DISABLED: 1
+      # A placeholder payee so the 402 challenge can be built. CI never pays.
+      PITCH402_PAY_TO: '0x000000000000000000000000000000000000dEaD'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        run: npx tsc --noEmit
+      - name: Production build
+        run: npx next build
+      - name: Start the built app
+        run: |
+          npx next start -p 3000 > server.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf -o /dev/null http://localhost:3000/api/v1/playlists && exit 0
+            sleep 1
+          done
+          cat server.log
+          exit 1
+      - name: Public agent API (discovery, quotes, x402 challenge)
+        run: node scripts/api-smoke.mjs --base http://localhost:3000
+      - name: Curator API (wallet sign-in, ownership, pricing, agent keys)
+        run: node scripts/curator-flow.mjs --base http://localhost:3000
+      - name: Server log
+        if: always()
+        run: cat server.log
