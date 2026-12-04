@@ -3,7 +3,7 @@ import { baseUrl, error, json } from '@/lib/http'
 import { canManage, notYourPlaylist, requireCurator } from '@/lib/curator'
 import { parseName, parseWallet, serializeCuratorPlaylist } from '@/lib/curator-playlists'
 import { applyPricingEdit } from '@/lib/pricing'
-import { getPlaylist, updatePlaylist, type PlaylistPatch } from '@/lib/store'
+import { getPlaylist, listWaitlist, updatePlaylist, type PlaylistPatch, type WaitlistEntry } from '@/lib/store'
 
 export const dynamic = 'force-dynamic'
 
@@ -19,7 +19,33 @@ async function load(req: NextRequest, id: string, opts: { session?: boolean } = 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const loaded = await load(req, (await params).id)
   if ('response' in loaded) return loaded.response
-  return json(serializeCuratorPlaylist(baseUrl(req), loaded.playlist))
+  const { playlist } = loaded
+  const [current, next] = await Promise.all([
+    listWaitlist(playlist.id, playlist.cycle),
+    listWaitlist(playlist.id, playlist.cycle + 1),
+  ])
+  return json({
+    ...serializeCuratorPlaylist(baseUrl(req), playlist),
+    // Contact details are shown to the curator only, never on the public API.
+    waitlist: {
+      this_cycle: current.map(curatorWaitlistView),
+      next_cycle: next.map(curatorWaitlistView),
+    },
+  })
+}
+
+function curatorWaitlistView(e: WaitlistEntry) {
+  return {
+    id: e.id,
+    cycle: e.cycle,
+    wallet: e.wallet,
+    track_uri: e.trackUri,
+    term: e.term,
+    contact: e.contact,
+    joined_at: e.createdAt,
+    status: e.status,
+    submission_id: e.receiptId,
+  }
 }
 
 /**

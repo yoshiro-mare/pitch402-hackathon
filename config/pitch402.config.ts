@@ -62,6 +62,51 @@ export const TERM_MULTIPLIERS: Record<Term, number> = {
 export const DEFAULT_TERM: Term = 'cycle'
 
 /**
+ * A cycle is a fixed 30 days from the moment it opens. Buys close early when
+ * every spot is taken, but placements run to the cycle's end date either way.
+ * See docs/CYCLES.md.
+ */
+export const CYCLE_DAYS = 30
+
+/**
+ * How many cycles each term covers. The price multipliers (1x, 3x, 10x) are
+ * what a curator charges; this is what the artist gets for it. A 3m or 1y
+ * placement keeps its spot number as it rolls into the following cycles.
+ */
+export const TERM_CYCLES: Record<Term, number> = {
+  cycle: 1,
+  '3m': 3,
+  '1y': 12,
+}
+
+/**
+ * When a new cycle opens, wallets on its waitlist get this long to buy before
+ * anyone else can. Joining the waitlist is free; they pay through x402 then.
+ */
+export const WAITLIST_PRIORITY_HOURS = 24
+
+/** Most entries one cycle's waitlist accepts, so a free list cannot be flooded. */
+export const WAITLIST_MAX = 500
+
+/**
+ * Testing only: shorten a cycle, or the waitlist's priority window, to this
+ * many minutes so rollover can be exercised without waiting a month. Unset in
+ * any real deployment.
+ */
+export const CYCLE_OVERRIDE_MINUTES = Number(process.env.PITCH402_CYCLE_MINUTES) || null
+export const WAITLIST_PRIORITY_OVERRIDE_MINUTES = Number(process.env.PITCH402_WAITLIST_PRIORITY_MINUTES) || null
+
+export function cycleLengthMs(): number {
+  return CYCLE_OVERRIDE_MINUTES ? CYCLE_OVERRIDE_MINUTES * 60_000 : CYCLE_DAYS * 86_400_000
+}
+
+export function waitlistPriorityMs(): number {
+  return WAITLIST_PRIORITY_OVERRIDE_MINUTES
+    ? WAITLIST_PRIORITY_OVERRIDE_MINUTES * 60_000
+    : WAITLIST_PRIORITY_HOURS * 3_600_000
+}
+
+/**
  * What one playlist charges. Curators edit the price of each tier and the term
  * multipliers; the tier bands (which spots each covers) are fixed so every
  * playlist reads the same way to an agent. Changes apply to the next quote;

@@ -1,6 +1,13 @@
 import { type NextRequest } from 'next/server'
 import { baseUrl } from '@/lib/http'
-import { SPOTS_PER_CYCLE, TERM_MULTIPLIERS, TIERS } from '@/config/pitch402.config'
+import {
+  CYCLE_DAYS,
+  SPOTS_PER_CYCLE,
+  TERM_CYCLES,
+  TERM_MULTIPLIERS,
+  TIERS,
+  WAITLIST_PRIORITY_HOURS,
+} from '@/config/pitch402.config'
 
 export const dynamic = 'force-dynamic'
 
@@ -116,6 +123,12 @@ Poll \`GET ${base}/api/v1/submissions/{id}\` (no more than every few minutes).
 - \`placed\` — on the playlist; the curator was paid
 - \`rejected\` — the curator said no; you were refunded onchain
 - \`expired\` — no verified placement by the deadline; you were refunded
+- \`completed\` — placed for the whole paid term, which has ended
+
+A placed submission carries \`term_status\`: when its term ends, when the
+curator's playlist was last checked, and \`removed_early_at\` if the track was
+taken off before its term ended. Report that to the user if it is set; there is
+no refund for it, it is a public mark against the curator.
 
 If the curator added the track by hand, anyone may \`POST {submission_url}/verify\`
 to have Pitch402 check the playlist and release the escrow.
@@ -132,6 +145,11 @@ ${tiers}
 Term multipliers: ${terms}. There are ${SPOTS_PER_CYCLE} spots per cycle. The price
 is snapshotted at payment and a paid spot is never repriced.
 
+A cycle is a fixed ${CYCLE_DAYS} days. Terms cover ${TERM_CYCLES.cycle}, ${TERM_CYCLES['3m']} or ${TERM_CYCLES['1y']} cycles
+(cycle, 3m, 1y), counted from the cycle the placement is verified in, and run
+to the end of the last one. Bought late in a cycle, a \`cycle\` term is short:
+tell the user \`term_ends_at_if_placed_now\` from the quote before paying.
+
 ## Report back
 
 - the spot number and what it cost, held in escrow
@@ -147,6 +165,15 @@ is snapshotted at payment and a paid spot is never repriced.
 - **400 track_not_found** — Spotify has no such track. Do not retry; fix the URI.
 - **402 settlement_unavailable_on_network** — you selected a network with no
   facilitator. Use \`base-sepolia\`.
+- **409 cycle_full** — every spot is taken. Offer to join the free waitlist
+  for the next cycle: \`POST {playlist}/waitlist\` with \`wallet\` (the wallet
+  you will pay from) and \`track_uri\`. Nothing is charged to join. When the
+  next cycle opens, that wallet has ${WAITLIST_PRIORITY_HOURS} hours to buy first.
+- **409 waitlist_priority** — the cycle just opened and its first
+  ${WAITLIST_PRIORITY_HOURS} hours belong to its waitlist. You were not charged. Retry after
+  \`open_to_everyone_at\`.
+- **409 cycle_changed** — a new cycle opened mid-purchase. You were not
+  charged. Quote again.
 - **503 curator_wallet_missing** — the playlist cannot take reviews yet. Nothing
   was charged.
 - **Status \`rejected\` or \`expired\`** — the money is already back in the

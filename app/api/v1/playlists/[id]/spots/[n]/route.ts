@@ -11,15 +11,19 @@ import {
 import { baseUrl, error, json } from '@/lib/http'
 import { priceFor, serializePrice, type Price } from '@/lib/pricing'
 import {
+  CycleChangedError,
   SpotTakenError,
   getPlaylist,
+  setWaitlistClaim,
   isTaken,
   nextFreeSpot,
   releaseSpot,
   sellSpot,
   type Playlist,
   type Receipt,
+  type WaitlistEntry,
 } from '@/lib/store'
+import { cycleEnd, priorityEntry, priorityFor, type Priority } from '@/lib/cycle'
 import { normalizeTrackUri, trackIdFrom } from '@/lib/track'
 import { curatorWalletFor, reviewDeadline, serializeSubmission } from '@/lib/review'
 import { escrowEnabled } from '@/lib/escrow'
@@ -57,11 +61,20 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     return error(400, 'invalid_spot', `spot must be between 1 and ${playlist.spotsPerCycle}`, { got: spot })
   }
 
-  if (playlist.status !== 'open') {
-    return error(409, 'cycle_closed', `this cycle is ${playlist.status}`, {
-      next_action: null,
-      message: 'Next-cycle waitlist is not implemented yet.',
+  if (playlist.status === 'full') {
+    return error(409, 'cycle_full', `every spot in cycle ${playlist.cycle} is taken`, {
+      cycle: playlist.cycle,
+      next_cycle_opens_at: cycleEnd(playlist),
+      next_action: {
+        method: 'POST',
+        url: `${base}/api/v1/playlists/${playlist.id}/waitlist`,
+        body: { wallet: '0x<the wallet you will pay from>', track_uri: 'spotify:track:<id>', term: 'cycle' },
+        description: 'Join the next cycle’s waitlist for free. You pay through x402 when it opens.',
+      },
     })
+  }
+  if (playlist.status !== 'open') {
+    return error(409, 'cycle_closed', `this cycle is ${playlist.status}`, { next_action: null })
   }
 
   // Read the body once here: the x402 wrapper may also inspect the request, and
@@ -146,7 +159,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   // cannot reprice a spot that someone already bought.
   const price = priceFor(spot, term, playlist.pricing)
 
-  const purchase = { spot, trackUri, buyer, term, price, network, track }
+  // The first hours of a cycle belong to its waitlist. Who is paying is only
+  // known once a payment is attached, so the check itself runs in the paid
+  // handler, before anything settles.
+  const priority = await priorityFor(playlist)
+
+  const purchase = { spot, trackUri, buyer, term, price, network, track, priority }
 
   // Escrow pays the curator's wallet on success. Without one there is nobody
   // to pay, so refuse before any money moves.
@@ -180,6 +198,7 @@ type Purchase = {
   network: NetworkConfig
   /** resolved catalog details, or null when Spotify could not be reached */
   track: SpotifyTrack | null
+  priority: Priority
 }
 
 /**
@@ -209,6 +228,7 @@ async function paidPost(
 
   const resource = `${base}/api/v1/playlists/${playlist.id}/spots/${purchase.spot}`
   let receiptId: string | null = null
+  let claimed: WaitlistEntry | null = null
 
   const handler = async (): Promise<NextResponse> => {
     // Re-check under the verified payment: another buyer may have taken it.
@@ -216,10 +236,33 @@ async function paidPost(
       const taken = await takenResponse(base, playlist, purchase.spot, purchase.term).json()
       return NextResponse.json(taken, { status: 409 })
     }
-    const response = await settle(base, playlist, purchase, payerFrom(req))
+    const payer = payerFrom(req)
+    let entry: WaitlistEntry | null = null
+    if (purchase.priority.active) {
+      entry = priorityEntry(purchase.priority, payer)
+      if (!entry) {
+        // A 4xx here means x402 never settles: the payment is not taken.
+        return NextResponse.json(
+          {
+            error: {
+              code: 'waitlist_priority',
+              message: `Until ${purchase.priority.until}, only wallets on cycle ${playlist.cycle}'s waitlist can buy. You were not charged.`,
+            },
+            payer,
+            open_to_everyone_at: purchase.priority.until,
+          },
+          { status: 409 },
+        )
+      }
+    }
+    const response = await settle(base, playlist, purchase, payer)
     const payload = (await response.clone().json()) as { receipt_id?: string }
     receiptId = payload.receipt_id ?? null
     if (receiptId) await rememberPendingSettlement(resource, receiptId)
+    if (receiptId && entry) {
+      await setWaitlistClaim(entry.id, receiptId)
+      claimed = entry
+    }
     return NextResponse.json(payload, { status: response.status })
   }
 
@@ -245,6 +288,8 @@ async function paidPost(
         // than holding it against money that never moved.
         settlementFailedResponseBody: (_context, result) => {
           if (receiptId) void releaseSpot(playlist.id, receiptId)
+          // Give the waitlist priority back along with the spot.
+          if (claimed) void setWaitlistClaim(claimed.id, null)
           return {
             contentType: 'application/json',
             body: {
@@ -293,6 +338,12 @@ async function settle(base: string, playlist: Playlist, purchase: Purchase, paye
   } catch (err) {
     if (err instanceof SpotTakenError) {
       return takenResponse(base, playlist, purchase.spot, purchase.term)
+    }
+    if (err instanceof CycleChangedError) {
+      return error(409, 'cycle_changed', 'A new cycle opened while this purchase was in flight. You were not charged.', {
+        hint: 'Quote again: GET the quote_url for the new cycle.',
+        quote_url: `${base}/api/v1/playlists/${playlist.id}/quote?spot=${purchase.spot}&term=${purchase.term}`,
+      })
     }
     throw err
   }
@@ -363,9 +414,17 @@ function quoteBody(base: string, playlist: Playlist, purchase: Purchase, address
     playlist_id: playlist.id,
     playlist_name: playlist.name,
     cycle: playlist.cycle,
+    cycle_ends_at: cycleEnd(playlist),
     spot: purchase.spot,
     term: purchase.term,
     price: serializePrice(purchase.price),
+    buyable_by: purchase.priority.active
+      ? {
+          who: 'waitlisted_wallets',
+          until: purchase.priority.until,
+          note: 'Pay from the wallet you joined the waitlist with. A payment from any other wallet is refused before it settles.',
+        }
+      : { who: 'anyone' },
     payment: {
       protocol: 'x402',
       selected_network: purchase.network.id,

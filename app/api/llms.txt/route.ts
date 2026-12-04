@@ -1,5 +1,13 @@
 import { type NextRequest } from 'next/server'
-import { SPOTS_PER_CYCLE, TERM_MULTIPLIERS, TIERS, networkList } from '@/config/pitch402.config'
+import {
+  CYCLE_DAYS,
+  SPOTS_PER_CYCLE,
+  TERM_CYCLES,
+  TERM_MULTIPLIERS,
+  TIERS,
+  WAITLIST_PRIORITY_HOURS,
+  networkList,
+} from '@/config/pitch402.config'
 import { baseUrl } from '@/lib/http'
 
 export const dynamic = 'force-dynamic'
@@ -11,7 +19,10 @@ export async function GET(req: NextRequest) {
     t.from === t.to ? `- spot ${t.from}: ${t.price} USDC` : `- spots ${t.from}-${t.to}: ${t.price} USDC`,
   ).join('\n')
   const terms = Object.entries(TERM_MULTIPLIERS)
-    .map(([term, multiplier]) => `- ${term}: ${multiplier}x`)
+    .map(([term, multiplier]) => {
+      const cycles = TERM_CYCLES[term as keyof typeof TERM_CYCLES]
+      return `- ${term}: ${multiplier}x price, ${cycles} cycle${cycles === 1 ? '' : 's'} (${cycles * CYCLE_DAYS} days)`
+    })
     .join('\n')
   const networks = networkList()
     .map((n) => {
@@ -48,8 +59,29 @@ ${tiers}
 ${terms}
 
 Price is snapshotted at payment. A paid spot is never repriced. When a spot is
-taken, the quote endpoint returns the next free spot and its price. When all
-${SPOTS_PER_CYCLE} spots are filled, buys close and a next-cycle waitlist opens.
+taken, the quote endpoint returns the next free spot and its price.
+
+## Cycles, terms and the waitlist
+
+- A cycle is a fixed ${CYCLE_DAYS} days from when it opens. Every playlist and
+  quote response carries cycle_info.ends_at.
+- A term starts in the cycle the placement is verified in and runs to the end
+  of the last cycle it covers. Buying late in a cycle gets less time in it;
+  quotes carry term_ends_at_if_placed_now.
+- 3m and 1y placements roll into the following cycles and keep their spot
+  number. They are never charged again.
+- When a term ends, the submission becomes "completed" and Pitch402 takes the
+  track off the curator's playlist.
+- A daily check reads the curator's playlist. If a track is missing before its
+  term ends, the submission records term_status.removed_early_at. The escrow was
+  already released, so no money moves; it is a public mark against the curator.
+- When all ${SPOTS_PER_CYCLE} spots are taken, buys answer 409 cycle_full and the
+  next cycle's waitlist opens. Joining is free:
+    POST ${base}/api/v1/playlists/{id}/waitlist  { "wallet", "track_uri", "term"? }
+  When the next cycle opens, waitlisted wallets have ${WAITLIST_PRIORITY_HOURS} hours to buy one spot
+  each, through x402, paying from the waitlisted wallet. A payment from any other
+  wallet in that window answers 409 waitlist_priority and is not charged.
+  GET ${base}/api/v1/playlists/{id}/waitlist?wallet=0x... shows your place in line.
 
 ## Networks
 
@@ -65,6 +97,8 @@ network. Settlement is verified on Base Sepolia only.
 - GET ${base}/api/v1/playlists/{id}
 - GET ${base}/api/v1/playlists/{id}/quote?spot=N
 - GET ${base}/api/v1/playlists/{id}/quote?next=1
+- POST ${base}/api/v1/playlists/{id}/waitlist     (free; only when the cycle is full)
+- GET ${base}/api/v1/playlists/{id}/waitlist?wallet=0x...
 - POST ${base}/api/v1/playlists/{id}/spots/{n}   (x402 gated)
 - GET ${base}/api/v1/submissions/{id}            (status, deadline, escrow transactions)
 - POST ${base}/api/v1/submissions/{id}/verify    (anyone: release escrow if the track is on the playlist)
@@ -118,6 +152,7 @@ submission. Its "status" moves through:
 - "placed"         — verified on the playlist; escrow released to the curator
 - "rejected"       — the curator said no; you were refunded onchain
 - "expired"        — no verified placement by "deadline"; you were refunded
+- "completed"      — placed for the full paid term, which has ended
 
 The "escrow" block names the contract, the review_id and every transaction.
 After the deadline anyone can call refund(review_id) on the contract, so your
@@ -145,6 +180,8 @@ USDC has 6 decimals.
   Spotify for Artists data and is labeled Estimate.
 - No guaranteed algorithmic streams.
 - No guaranteed placement. A payment buys a review; a rejection is refunded.
+- No refund for early removal. Escrow releases once, at verification; a track
+  removed before its term ends is recorded publicly, not refunded.
 `
 
   return new Response(body, {

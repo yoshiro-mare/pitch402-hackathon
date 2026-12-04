@@ -24,6 +24,7 @@ type CuratorPlaylist = {
   id: string
   name: string
   cycle: number
+  cycle_ends_at: string
   status: string
   spots_remaining: number
   payout_wallet: string | null
@@ -44,6 +45,7 @@ type Submission = {
   track: { name: string; artists: string[]; url?: string } | null
   payer: string | null
   overdue?: boolean
+  term_status: { status: string; ends_at: string | null; removed_early_at: string | null }
   escrow: { payout_on_accept: { curator: string; platform_fee: string; fee_bps: number }; close_tx_url: string | null }
 }
 type Key = { id: string; label: string | null; prefix: string; created_at: string; revoked_at: string | null }
@@ -227,7 +229,15 @@ export default function CuratorPage() {
             <summary style={{ color: MUTED, cursor: 'pointer' }}>Recent decisions</summary>
             {done.map((s) => (
               <div key={s.submission_id} style={{ ...meta, padding: '6px 0' }}>
-                {s.status} · {s.playlist_id} spot {s.spot} · {s.amount_paid} USDC
+                {s.status} · {s.playlist_id} spot {s.spot} · {s.amount_paid} USDC · {s.term}
+                {s.term_status.ends_at && ` · term ends ${fmt(s.term_status.ends_at)}`}
+                {s.term_status.removed_early_at && (
+                  <span style={{ color: BAD }}>
+                    {' '}
+                    · removed before its term ended ({fmt(s.term_status.removed_early_at)}). This counts against your
+                    public record.
+                  </span>
+                )}
                 {s.escrow.close_tx_url && (
                   <>
                     {' · '}
@@ -315,7 +325,7 @@ function PlaylistCard({
   return (
     <Section title={p.name}>
       <div style={meta}>
-        {p.id} · cycle {p.cycle} · {p.spots_remaining} spots free ·{' '}
+        {p.id} · cycle {p.cycle} ends {fmt(p.cycle_ends_at)} · {p.spots_remaining} spots free ·{' '}
         <a style={{ color: ACCENT }} href={`/api/v1/playlists/${p.id}`} target="_blank" rel="noreferrer">
           public API
         </a>

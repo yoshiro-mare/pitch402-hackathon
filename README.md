@@ -42,7 +42,7 @@ bought.
 
 - **100 numbered spots per cycle.** Position is the product — spot 1 is worth more than spot 100.
 - **Tiered pricing in USDC.** Spot 1 costs 10, spots 2–3 cost 5, spots 4–10 cost 3, spots 11–100 cost 1.
-- **Term multipliers.** Buy for one cycle (1x), three months (3x) or a year (10x).
+- **Terms with real lengths.** A cycle is a fixed 30 days. Buy for one cycle (1x), three cycles (3x) or twelve (10x); 3m and 1y placements keep their spot number as cycles roll over, and a daily check records any track a curator removes early. A full playlist opens a free next-cycle waitlist. See [docs/CYCLES.md](docs/CYCLES.md).
 - **Curator-editable tiers.** Prices and multipliers live in config and change per cycle without redeploying a contract.
 - **Price snapshotting.** The amount is fixed at payment. Changing the tiers later never reprices a spot someone already bought.
 - **Sold-out handling.** Ask for a taken spot and the API answers with the next free spot, its price, and the URL to buy it.
@@ -142,6 +142,7 @@ touches no real chain or database.
 | Typecheck and build | The app compiles and builds for production | `npx tsc --noEmit && npx next build` |
 | Public agent API | Discovery docs, quotes, input validation, and that the x402 challenge charges exactly the quoted price on Base Sepolia USDC | `npm run test:api` against a running app |
 | Curator API | Wallet sign-in, replay and forgery refusals, ownership, pricing edits, agent key limits, sign-out | `npm run test:curator` against a running app |
+| Cycles and waitlist | Rollover keeping spot numbers, term completion, multi-cycle jumps, waitlist join and priority window, and the buy, quote and waitlist routes on a full cycle | `npm run test:cycles` (in-memory store, no server needed) |
 
 Both API suites use throwaway wallets and spend nothing. Point them at any deployment with
 `BASE=https://… npm run test:api`.
@@ -310,7 +311,10 @@ number it can honestly show, and it comes straight from the API.
 | `GET /api/v1/playlists/:id/quote?spot=N` | Price one spot |
 | `GET /api/v1/playlists/:id/quote?next=1` | Price the next free spot |
 | `POST /api/v1/playlists/:id/spots/:n` | Buy a spot — x402 gated |
-| `GET /api/v1/receipts/:id` | Receipt for a purchase |
+| `POST /api/v1/playlists/:id/waitlist` | Join the next cycle's waitlist when the current one is full — free |
+| `GET /api/v1/playlists/:id/waitlist?wallet=0x…` | Place in line and priority window |
+| `GET /api/v1/submissions/:id` | Submission: review status, escrow transactions, term status |
+| `GET /api/v1/receipts/:id` | v1 alias of submissions |
 | `GET /.well-known/agent.json` | Machine-readable service description |
 | `GET /llms.txt` | Plain-language description for crawling agents |
 

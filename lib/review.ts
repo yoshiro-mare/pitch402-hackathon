@@ -34,6 +34,7 @@ import {
   rejectReview,
   releaseReview,
 } from '@/lib/escrow'
+import { checkTerm, serializeTerm, termCycles } from '@/lib/cycle'
 import { placeTrack, serializePlacement, unplaceTrack } from '@/lib/placement'
 import { SpotifyError, getConnection, playlistHasTrack, serializeTrack, type SpotifyTrack } from '@/lib/spotify'
 import {
@@ -198,7 +199,14 @@ export async function rejectSubmission(playlist: Playlist, receipt: Receipt, rea
  * track by hand without pressing accept is treated as having accepted.
  */
 export async function verifySubmission(playlist: Playlist, receipt: Receipt) {
-  if (receipt.status === 'placed') return { verified: true }
+  if (receipt.status === 'placed') {
+    // Already paid out. A verify now is a term check: is the track still there?
+    try {
+      return { verified: true, term_check: await checkTerm(playlist, receipt) }
+    } catch (err) {
+      throw new ReviewError(502, 'spotify_unavailable', 'Could not read the playlist from Spotify.', { detail: describe(err) })
+    }
+  }
   requireStatus(receipt, ['pending_review', 'accepted'])
   if (isPastDeadline(receipt)) {
     await expireSubmission(playlist, receipt)
@@ -233,11 +241,16 @@ export async function verifySubmission(playlist: Playlist, receipt: Receipt) {
       })
     }
   }
+  const now = new Date().toISOString()
   await update(receipt, {
     status: 'placed',
     escrowCloseTx: hash,
-    decidedAt: receipt.decidedAt ?? new Date().toISOString(),
+    decidedAt: receipt.decidedAt ?? now,
     statusReason: null,
+    // The paid term starts in the cycle the placement is verified in.
+    lastCycle: playlist.cycle + termCycles(receipt.term) - 1,
+    termCheckedAt: now,
+    termPresent: true,
   })
   return { verified: true }
 }
@@ -255,7 +268,11 @@ export async function expireSubmission(playlist: Playlist, receipt: Receipt): Pr
       hash = await refundReview(receipt.id)
     } else if (onchain.status === 'released') {
       // Released on time but our record missed it.
-      await update(receipt, { status: 'placed', statusReason: 'release found onchain' })
+      await update(receipt, {
+        status: 'placed',
+        statusReason: 'release found onchain',
+        lastCycle: receipt.lastCycle ?? playlist.cycle + termCycles(receipt.term) - 1,
+      })
       return false
     }
   }
@@ -316,6 +333,7 @@ const STATUS_NOTE: Record<Receipt['status'], string> = {
   placed: 'Verified on the curator’s playlist. Escrow released to the curator.',
   rejected: 'The curator declined. The artist was refunded in full.',
   expired: 'No verified placement before the deadline. The artist was refunded in full.',
+  completed: 'Placed for its full paid term, which has ended. The spot is free again.',
   legacy: 'Sold under v1 (paid placement, before escrow).',
 }
 
@@ -338,6 +356,7 @@ export function serializeSubmission(base: string, receipt: Receipt, playlist: Pl
     cycle: receipt.cycle,
     spot: receipt.spot,
     term: receipt.term,
+    term_status: serializeTerm(receipt, playlist),
     track_uri: receipt.trackUri,
     track: track ? serializeTrack(track) : null,
     amount_paid: receipt.amount,

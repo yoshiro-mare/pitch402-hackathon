@@ -1,5 +1,6 @@
 import { getAddress, isAddress } from 'viem'
 import { serializePricing } from '@/lib/pricing'
+import { cycleEnd } from '@/lib/cycle'
 import { listPlaylists, spotsRemaining, type Playlist } from '@/lib/store'
 
 /** Playlists a curator owns. */
@@ -13,6 +14,8 @@ export function serializeCuratorPlaylist(base: string, p: Playlist) {
     id: p.id,
     name: p.name,
     cycle: p.cycle,
+    cycle_started_at: p.cycleStartedAt,
+    cycle_ends_at: cycleEnd(p),
     status: p.status,
     spots_remaining: spotsRemaining(p),
     payout_wallet: p.curatorWallet,

@@ -84,6 +84,30 @@ check('malformed track is refused before payment', (await buy(51, '', { track_ur
 const hsk = await buy(52, '?network=hsk-testnet')
 check('HashKey testnet is advertised but not settled', hsk.status === 402 && hsk.body?.error === 'settlement_unavailable_on_network', JSON.stringify(hsk.body).slice(0, 200))
 
+// --- cycles and the waitlist (step 4) ----------------------------------------------
+const info = demo.body?.cycle_info
+check('playlist reports when its cycle ends', info && Date.parse(info.ends_at) > Date.parse(info.started_at), JSON.stringify(info))
+check('cycles are 30 days', info?.length_days === 30, String(info?.length_days))
+check('terms cover 1, 3 and 12 cycles', info?.terms?.cycle?.cycles === 1 && info?.terms?.['3m']?.cycles === 3 && info?.terms?.['1y']?.cycles === 12)
+check('quote says when the term would end', Date.parse(q50.body?.term_ends_at_if_placed_now) > Date.parse(info?.ends_at ?? 0), q50.body?.term_ends_at_if_placed_now)
+check('quote says who can buy', q50.body?.buyable_by === 'anyone', q50.body?.buyable_by)
+
+async function post(path, body) {
+  const res = await fetch(`${base}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+  return { status: res.status, body: await res.json().catch(() => ({})) }
+}
+const wallet = '0x00000000000000000000000000000000000000aa'
+const early = await post('/api/v1/playlists/demo/waitlist', { wallet, track_uri: TRACK })
+check('the waitlist is closed while spots are free', early.status === 409 && early.body?.error?.code === 'cycle_open', JSON.stringify(early.body).slice(0, 200))
+const wl = await get(`/api/v1/playlists/demo/waitlist?wallet=${wallet}`)
+check('waitlist status is public', wl.status === 200 && wl.body?.next_cycle?.cycle === demo.body?.cycle + 1, JSON.stringify(wl.body).slice(0, 200))
+check('waitlist never serves contact details', !JSON.stringify(wl.body).includes('contact'))
+check('waitlist refuses a bad wallet', (await get('/api/v1/playlists/demo/waitlist?wallet=nope')).status === 400)
+
 // --- review endpoints ------------------------------------------------------------
 check('unknown submission is 404', (await get('/api/v1/submissions/rcpt_nope')).status === 404)
 const accept401 = await fetch(`${base}/api/v1/submissions/rcpt_nope/accept`, { method: 'POST' })

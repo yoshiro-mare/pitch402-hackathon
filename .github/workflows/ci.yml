@@ -51,6 +51,8 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - name: Typecheck
         run: npx tsc --noEmit
+      - name: Cycle, rollover and waitlist rules (in-memory store)
+        run: npm run test:cycles
       - name: Production build
         run: npx next build
       - name: Start the built app

@@ -109,4 +109,4 @@ submission past its deadline also refunds it, so refunds do not wait for the cro
 
 ## Not in this step
 
-- Checking that an accepted track stays on the playlist for its full term: step 4.
+- Refunding part of the payment if a track is removed before its term ends. Step 4 checks every placement daily and records early removal publicly (`term_status.removed_early_at`), but the escrow still releases in full at verification. See [CYCLES.md](CYCLES.md).

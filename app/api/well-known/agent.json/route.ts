@@ -1,5 +1,15 @@
 import { type NextRequest } from 'next/server'
-import { DEFAULT_NETWORK, SPOTS_PER_CYCLE, USDC_DECIMALS, ESCROW_ADDRESS, PLATFORM_FEE_BPS, REVIEW_WINDOW_HOURS } from '@/config/pitch402.config'
+import {
+  DEFAULT_NETWORK,
+  SPOTS_PER_CYCLE,
+  USDC_DECIMALS,
+  ESCROW_ADDRESS,
+  PLATFORM_FEE_BPS,
+  REVIEW_WINDOW_HOURS,
+  CYCLE_DAYS,
+  TERM_CYCLES,
+  WAITLIST_PRIORITY_HOURS,
+} from '@/config/pitch402.config'
 import { baseUrl, json } from '@/lib/http'
 import { publicTerms, storageBackend } from '@/lib/store'
 import { networkSummaries } from '@/lib/networks'
@@ -43,6 +53,12 @@ export async function GET(req: NextRequest) {
       term_multipliers: termMultipliers,
       note: 'Defaults. Each curator sets prices per playlist: read GET /api/v1/playlists/{id} or a quote before paying. Price is snapshotted at payment. A paid spot is never repriced.',
     },
+    cycles: {
+      length_days: CYCLE_DAYS,
+      term_cycles: TERM_CYCLES,
+      waitlist_priority_hours: WAITLIST_PRIORITY_HOURS,
+      note: 'Cycles are a fixed length. A term runs from the cycle its placement is verified in to the end of the last cycle it covers; 3m and 1y placements keep their spot number across cycles. When a cycle is full, its next cycle has a free waitlist. Early removal by a curator is recorded on the submission, not refunded.',
+    },
     endpoints: [
       { method: 'GET', path: '/api/v1/playlists', description: 'List open playlist cycles.' },
       { method: 'GET', path: '/api/v1/playlists/{id}', description: 'Playlist detail, tiers, sold spots.' },
@@ -63,6 +79,17 @@ export async function GET(req: NextRequest) {
           'Pay for a review of a spot. x402 gated; payTo is the escrow contract. Returns a submission in pending_review with its deadline.',
       },
       {
+        method: 'POST',
+        path: '/api/v1/playlists/{id}/waitlist',
+        description:
+          'Free. Only when the cycle is full. Body { wallet, track_uri, term? }. When the next cycle opens, waitlisted wallets have the first hours to buy, through x402, from that wallet.',
+      },
+      {
+        method: 'GET',
+        path: '/api/v1/playlists/{id}/waitlist?wallet=0x...',
+        description: 'Waitlist counts, and that wallet\'s place in line and priority window.',
+      },
+      {
         method: 'GET',
         path: '/api/v1/submissions/{id}',
         description: 'Submission status, deadline, and every escrow transaction. /api/v1/receipts/{id} is a v1 alias.',
@@ -70,7 +97,8 @@ export async function GET(req: NextRequest) {
       {
         method: 'POST',
         path: '/api/v1/submissions/{id}/verify',
-        description: 'Anyone. Reads the curator playlist and releases the escrow if the track is on it.',
+        description:
+          'Anyone. Reads the curator playlist and releases the escrow if the track is on it. On a placed submission it runs a term check instead: is the track still there?',
       },
       {
         method: 'POST',

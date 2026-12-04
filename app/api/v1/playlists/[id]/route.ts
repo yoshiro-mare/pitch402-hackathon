@@ -3,9 +3,10 @@ import { USDC_DECIMALS } from '@/config/pitch402.config'
 import { baseUrl, error, json } from '@/lib/http'
 import { activeSold, getPlaylist, nextFreeSpot, publicTerms, spotsRemaining, storageBackend } from '@/lib/store'
 import { escrowEnabled } from '@/lib/escrow'
-import { ESCROW_ADDRESS, REVIEW_WINDOW_HOURS } from '@/config/pitch402.config'
+import { ESCROW_ADDRESS, REVIEW_WINDOW_HOURS, WAITLIST_PRIORITY_HOURS } from '@/config/pitch402.config'
 import { priceFor } from '@/lib/pricing'
 import { networkSummaries } from '@/lib/networks'
+import { cycleBlock, cycleEnd } from '@/lib/cycle'
 
 export const dynamic = 'force-dynamic'
 
@@ -19,6 +20,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   const base = baseUrl(req)
   const next = nextFreeSpot(playlist)
   const { tiers, termMultipliers } = publicTerms(playlist.pricing)
+  const cycleInfo = await cycleBlock(base, playlist)
 
   return json({
     id: playlist.id,
@@ -26,6 +28,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     curator: playlist.curator,
     cycle: playlist.cycle,
     status: playlist.status,
+    cycle_info: cycleInfo,
     spots_per_cycle: playlist.spotsPerCycle,
     spots_sold: activeSold(playlist).length,
     spots_remaining: spotsRemaining(playlist),
@@ -77,6 +80,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       amount: s.amount,
       currency: 'USDC',
       term: s.term,
+      bought_in_cycle: s.cycle,
+      rolled_over: s.holdsCycle > s.cycle,
+      term_ends_at: s.lastCycle === null ? null : cycleEnd(playlist, s.lastCycle),
+      removed_early_at: s.removedEarlyAt,
       network: s.network,
       added_at: s.addedAt,
       track_uri: s.trackUri,
@@ -88,6 +95,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       self: `${base}/api/v1/playlists/${playlist.id}`,
       quote_next: `${base}/api/v1/playlists/${playlist.id}/quote?next=1`,
       quote_spot: `${base}/api/v1/playlists/${playlist.id}/quote?spot={n}`,
+      waitlist: `${base}/api/v1/playlists/${playlist.id}/waitlist`,
       buy_spot: `${base}/api/v1/playlists/${playlist.id}/spots/{n}`,
     },
     next_action: next
@@ -97,9 +105,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
           description: 'Quote the next free spot, then POST to the returned buy URL.',
         }
       : {
-          method: null,
-          url: null,
-          description: 'Cycle is full. Next-cycle waitlist is not implemented yet.',
+          method: 'POST',
+          url: `${base}/api/v1/playlists/${playlist.id}/waitlist`,
+          body: { wallet: '0x<the wallet you will pay from>', track_uri: 'spotify:track:<id>', term: 'cycle' },
+          description: `Cycle is full. Join the free waitlist for cycle ${playlist.cycle + 1}, which opens ${cycleInfo.ends_at}. Joining is free; waitlisted wallets get the first ${WAITLIST_PRIORITY_HOURS} hours of the new cycle to buy, through x402.`,
         },
   })
 }

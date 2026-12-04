@@ -487,17 +487,30 @@ export async function playlistHasTrack(
   playlistId: string,
   trackUri: string,
 ): Promise<boolean> {
+  return (await playlistTrackUris(connection, playlistId)).has(trackUri)
+}
+
+/**
+ * Every track URI on the playlist right now. The daily term check reads a
+ * playlist once with this and tests all of its placements against the result,
+ * rather than paging through it once per track.
+ */
+export async function playlistTrackUris(connection: Connection, playlistId: string): Promise<Set<string>> {
   type Page = { items: { item?: { uri?: string } | null; track?: { uri?: string } | null }[]; next: string | null }
   const id = encodeURIComponent(playlistId)
   return withDialect(async (dialect) => {
+    const uris = new Set<string>()
     // A Pitch402 cycle holds at most 100 spots plus whatever the curator had
     // before, so a handful of pages covers any real playlist.
     for (let offset = 0; offset < 2000; offset += 100) {
       const page = await call<Page>(connection, `/playlists/${id}/${dialect}?limit=100&offset=${offset}`)
-      if (page.items.some((entry) => (entry.item ?? entry.track)?.uri === trackUri)) return true
-      if (!page.next) return false
+      for (const entry of page.items) {
+        const uri = (entry.item ?? entry.track)?.uri
+        if (uri) uris.add(uri)
+      }
+      if (!page.next) break
     }
-    return false
+    return uris
   })
 }
 

@@ -7,6 +7,7 @@ import { priceFor, serializePrice, tierForSpot, tierIn } from '@/lib/pricing'
 import { payTo } from '@/lib/x402'
 import { normalizeTrackUri, trackIdFrom } from '@/lib/track'
 import { SpotifyError, getTrack, serializeTrack } from '@/lib/spotify'
+import { cycleBlock, cycleEnd, lastCycleIfPlacedNow } from '@/lib/cycle'
 
 export const dynamic = 'force-dynamic'
 
@@ -86,8 +87,13 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
           cycle: playlist.cycle,
           available: false,
           reason: 'cycle_full',
-          next_action: null,
-          message: 'All spots in this cycle are sold. Next-cycle waitlist is not implemented yet.',
+          cycle_info: await cycleBlock(base, playlist),
+          next_action: {
+            method: 'POST',
+            url: `${base}/api/v1/playlists/${playlist.id}/waitlist`,
+            body: { wallet: '0x<the wallet you will pay from>', track_uri: 'spotify:track:<id>', term: termParam },
+          },
+          message: `All spots in this cycle are taken. Join the free waitlist for cycle ${playlist.cycle + 1}, which opens ${cycleEnd(playlist)}.`,
         },
         { status: 409 },
       )
@@ -152,11 +158,17 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     }
   }
 
+  const cycleInfo = await cycleBlock(base, playlist)
+
   return json({
     playlist_id: playlist.id,
     cycle: playlist.cycle,
+    cycle_info: cycleInfo,
     spot,
     available: true,
+    // Who can buy right now. During the waitlist priority window only
+    // waitlisted wallets can; a payment from anyone else is refused before it settles.
+    buyable_by: cycleInfo.priority_window ? 'waitlisted_wallets' : 'anyone',
     tier: {
       id: tierOfSpot.id,
       label: tierOfSpot.label,
@@ -167,6 +179,9 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     },
     ...(trackParam !== null ? { track, track_error: trackError } : {}),
     term: termParam,
+    // If the curator accepts within this cycle. A placement runs to the end of
+    // the last cycle its term covers, whenever in the cycle it starts.
+    term_ends_at_if_placed_now: cycleEnd(playlist, lastCycleIfPlacedNow(playlist, termParam)),
     price: {
       currency: price.currency,
       decimals: price.decimals,

@@ -3,11 +3,11 @@ import { baseUrl, error, json } from '@/lib/http'
 import { requireCurator } from '@/lib/curator'
 import { curatorPlaylists } from '@/lib/curator-playlists'
 import { serializeSubmission } from '@/lib/review'
-import { listSubmissions, type SubmissionStatus } from '@/lib/store'
+import { SUBMISSION_STATUSES, listSubmissions, type SubmissionStatus } from '@/lib/store'
 
 export const dynamic = 'force-dynamic'
 
-const STATUSES: SubmissionStatus[] = ['pending_review', 'accepted', 'placed', 'rejected', 'expired', 'legacy']
+const STATUSES: SubmissionStatus[] = SUBMISSION_STATUSES
 
 /**
  * The curator's review queue across their playlists, newest first.
@@ -42,6 +42,7 @@ export async function GET(req: NextRequest) {
   return json({
     count: submissions.length,
     pending: submissions.filter((s) => s.status === 'pending_review').length,
+    removed_early: submissions.filter((s) => s.term_status.removed_early_at !== null).length,
     submissions,
   })
 }

@@ -2,6 +2,67 @@
 
 Written for: judges and reviewers of the Pitch402 submission.
 
+## v2, step 4: cycles with real lengths, rollover, term checks and a waitlist
+
+Three product rules in the spec were not built:
+
+- "When 100 spots are filled, close buys and open next-cycle waitlist."
+- "3m/1y reservations roll into the next cycle."
+- An accepted track should stay up for the term the artist paid for.
+
+Until now a cycle was only a number, a term changed only the price, and a full playlist answered
+"waitlist not implemented". The full design is in [docs/CYCLES.md](docs/CYCLES.md).
+
+### Decisions, made before building
+
+| Question | Decision | Why |
+|---|---|---|
+| When does a cycle end? | A fixed 30 days from when it opens | Predictable terms that match the prices: 3m = 3 cycles, 1y = 12 |
+| When is a 3m/1y curator paid? | All at verification, as before | No contract change; PitchEscrow stays as tested and deployed |
+| What if a curator removes a track early? | A daily re-check and a public flag; no money moves | Honest enforcement without new refund paths; feeds step 5's trust signals |
+| How does the waitlist work? | Free to join; waitlisted wallets get the first 24 h of the next cycle, paying through x402 | No money held for a place in line, so nothing to refund |
+
+### What changed and why
+
+| Change | Why |
+|---|---|
+| **Cycles are 30 days, from `cycle_started_at`.** Every read moves a playlist to its current cycle; an idle playlist jumps straight there. | Ending a cycle needs no scheduler, so a missed cron run cannot leave a cycle open past its end. |
+| **Terms have lengths: 1, 3 and 12 cycles.** A term starts in the cycle where the placement is verified. Quotes show `term_ends_at_if_placed_now`. | "3m" and "1y" now mean something. A late-cycle buyer sees how much time they get before paying. |
+| **3m/1y placements roll over, keeping their spot number.** Reviews still running roll over too. A spot is held per `holds_cycle`; the receipt keeps the `cycle` it was bought in. | The rollover rule in the spec. The one-holder-per-spot unique index now uses `holds_cycle`, so the database also blocks reselling a rolled-over spot. |
+| **New status `completed`.** At term end the spot frees up, and the daily sweep takes the track off the curator's playlist. | A paid term has an end. Without this, every track ever placed would stay on the playlist. |
+| **Daily term check.** The cron reads each curator playlist once and records whether every live placement is still on it. The first miss sets `removed_early_at`, which is never cleared. `POST …/verify` on a placed submission runs the check on demand. | Enforces the term with what we can verify: Spotify itself. The escrow released at verification, so the result is a public record rather than a clawback. |
+| **Next-cycle waitlist.** `POST/GET /api/v1/playlists/{id}/waitlist`. A full cycle answers `409 cycle_full` with the join action. During a new cycle's first 24 h, only waitlisted wallets can buy (`409 waitlist_priority` for others, refused before settlement). | The waitlist rule in the spec. Free entry means no escrow and no refunds. Matching on the wallet that signs the x402 payment means a waitlist entry cannot be used by anyone else. |
+| **Cycle changes are atomic in Postgres.** `pitch402_advance_cycle` locks the playlist and rolls everything over in one transaction. An insert trigger refuses a sale into an ended cycle (`409 cycle_changed`, nobody charged). | Two servers, or a buyer and a cycle boundary, cannot interleave into a double-sold spot. |
+| **Cycle info everywhere.** `cycle_info` on playlists and quotes, `term_status` on submissions. The dashboard shows the cycle end and flags early removals. llms.txt, skill.md and agent.json describe the rules. | Agents and curators can read the rules from the API instead of guessing. |
+| **`npm run test:cycles`: 42 checks, run in CI.** It covers rollover, completion, multi-cycle jumps, waitlist join and priority, and the buy, quote and waitlist routes on a full 100-spot cycle. | The rules need sold spots to test, and CI cannot pay. The test drives the real store and route code with no payment. |
+
+No contract change, so no redeploy. PitchEscrow stays at `0x80E20fCa66bd62E5872d98109715260993EDdb13`.
+
+### Deployment
+
+| | |
+|---|---|
+| Database | [supabase/migrations/004_cycles_waitlist.sql](supabase/migrations/004_cycles_waitlist.sql). Safe to run before the new code deploys: the trigger fills `holds_cycle` for inserts from the old code. Existing playlists start their 30-day cycle when it runs. |
+| Config | `CYCLE_DAYS`, `TERM_CYCLES`, `WAITLIST_PRIORITY_HOURS`, `WAITLIST_MAX` in `config/pitch402.config.ts`. No new env vars are required. `PITCH402_CYCLE_MINUTES` and `PITCH402_WAITLIST_PRIORITY_MINUTES` are for testing only. |
+
+### Verification
+
+- `npm run test:cycles`: 42 checks pass on the in-memory store.
+- `npm run test:api` (37 checks, 9 new for cycles and the waitlist) and `npm run test:curator` pass
+  against the app.
+- `npx tsc --noEmit` and `npx next build` pass. Contracts unchanged.
+- Supabase, after migration 004 was applied on 2026-12-04: `test:cycles -- --supabase` passes 33 checks
+  against the live database, with a throwaway playlist that is deleted afterwards. The extra check shows
+  the insert trigger refusing a sale into a cycle that already ended. Existing playlists started cycle 1
+  at 2026-12-04 15:24 UTC, so it ends 2027-01-03.
+
+### Not covered yet
+
+- The `waitlist_priority` refusal of a real, signed x402 payment has not been run live. It needs a full
+  playlist in its priority window. The decision runs in the same paid handler that already refuses
+  taken spots before settlement, which steps 1–3 tested with real payments.
+- No notifications. Waitlisted agents poll `GET …/waitlist?wallet=`.
+
 ## v2, step 3: tests and CI
 
 The contract had strong tests and the API had test scripts, but nothing ran them automatically, and a

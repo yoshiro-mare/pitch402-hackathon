@@ -3,6 +3,8 @@ import {
   DEFAULT_PRICING,
   SPOTS_PER_CYCLE,
   USDC_DECIMALS,
+  WAITLIST_MAX,
+  cycleLengthMs,
   type NetworkId,
   type Pricing,
   type Term,
@@ -33,8 +35,9 @@ export type Placement = {
    * 'placed'  — the track is on the playlist at `position`
    * 'failed'  — Spotify refused; `error` says why, and the sale can be retried
    * 'skipped' — no curator playlist is connected, so there was nothing to write to
+   * 'removed' — the paid term ended and Pitch402 took the track back off
    */
-  status: 'placed' | 'failed' | 'skipped'
+  status: 'placed' | 'failed' | 'skipped' | 'removed'
   /** zero-based index we asked Spotify to insert at, or null when nothing was written */
   position: number | null
   /** Spotify's snapshot id for the version of the playlist we created */
@@ -53,9 +56,27 @@ export type Placement = {
  *   placed         — verified on the playlist, escrow released to the curator
  *   rejected       — the curator said no, the artist was refunded
  *   expired        — the deadline passed without a verified placement, the artist was refunded
+ *   completed      — placed, and its paid term has ended. The spot is free again.
  *   legacy         — sold under v1 (paid placement, no escrow)
  */
-export type SubmissionStatus = 'pending_review' | 'accepted' | 'placed' | 'rejected' | 'expired' | 'legacy'
+export type SubmissionStatus =
+  | 'pending_review'
+  | 'accepted'
+  | 'placed'
+  | 'rejected'
+  | 'expired'
+  | 'completed'
+  | 'legacy'
+
+export const SUBMISSION_STATUSES: SubmissionStatus[] = [
+  'pending_review',
+  'accepted',
+  'placed',
+  'rejected',
+  'expired',
+  'completed',
+  'legacy',
+]
 
 /** Statuses that hold a spot. */
 export const ACTIVE_STATUSES: SubmissionStatus[] = ['pending_review', 'accepted', 'placed', 'legacy']
@@ -77,6 +98,25 @@ export type SoldSpot = {
   escrowCloseTx: string | null
   decidedAt: string | null
   statusReason: string | null
+  /** the cycle the spot was bought in */
+  cycle: number
+  /**
+   * The cycle this submission holds its spot in. Equal to `cycle` until a 3m
+   * or 1y placement (or a review still in progress) rolls into the next cycle,
+   * keeping its spot number. One holder per (playlist, holdsCycle, spot).
+   */
+  holdsCycle: number
+  /** last cycle the paid term covers, set when the placement is verified */
+  lastCycle: number | null
+  /** when the daily term check last read the curator's playlist */
+  termCheckedAt: string | null
+  /** what that check found: is the track still on the playlist? */
+  termPresent: boolean | null
+  /**
+   * First time a term check found the track missing before its term ended.
+   * Never cleared, even if the track comes back: it is a public record.
+   */
+  removedEarlyAt: string | null
   spot: number
   /** price snapshotted at payment, in USDC's smallest unit */
   amountAtomic: string
@@ -94,7 +134,6 @@ export type SoldSpot = {
 export type Receipt = SoldSpot & {
   id: string
   playlistId: string
-  cycle: number
   currency: 'USDC'
   decimals: number
   /** how the payment was settled */
@@ -122,6 +161,8 @@ export type Playlist = {
   spotifyBaseOffset: number
   spotifyConnectedAt: string | null
   cycle: number
+  /** when the current cycle opened. It ends cycleLengthMs() later. */
+  cycleStartedAt: string
   status: 'open' | 'full' | 'closed'
   spotsPerCycle: number
   /** where accepted reviews pay out; falls back to PITCH402_CURATOR_WALLET */
@@ -161,9 +202,65 @@ export type SellInput = {
 export type SubmissionPatch = Partial<
   Pick<
     SoldSpot,
-    'status' | 'payer' | 'curatorWallet' | 'deadline' | 'escrowOpenTx' | 'escrowCloseTx' | 'decidedAt' | 'statusReason'
+    | 'status'
+    | 'payer'
+    | 'curatorWallet'
+    | 'deadline'
+    | 'escrowOpenTx'
+    | 'escrowCloseTx'
+    | 'decidedAt'
+    | 'statusReason'
+    | 'lastCycle'
+    | 'termCheckedAt'
+    | 'termPresent'
+    | 'removedEarlyAt'
   >
 >
+
+export class CycleChangedError extends Error {
+  constructor() {
+    super('the cycle changed while this purchase was in flight')
+    this.name = 'CycleChangedError'
+  }
+}
+
+/**
+ * A free place in line for the next cycle of a full playlist. Nothing is paid
+ * to join. When that cycle opens, the wallet gets the priority window to buy
+ * any free spot through the normal x402 flow.
+ */
+export type WaitlistEntry = {
+  id: string
+  playlistId: string
+  /** the cycle this entry waits for */
+  cycle: number
+  /** lowercase 0x address; only a payment from this wallet uses the priority */
+  wallet: string
+  trackUri: string
+  term: Term
+  /** optional way for the curator to reach the artist; never served publicly */
+  contact: string | null
+  createdAt: string
+  /** 'claimed' once the wallet has bought a spot with its priority */
+  status: 'waiting' | 'claimed'
+  receiptId: string | null
+}
+
+export type WaitlistInput = {
+  playlistId: string
+  cycle: number
+  wallet: string
+  trackUri: string
+  term: Term
+  contact: string | null
+}
+
+export class WaitlistFullError extends Error {
+  constructor() {
+    super('this waitlist is full')
+    this.name = 'WaitlistFullError'
+  }
+}
 
 export type SpotifyPlaylistMeta = {
   playlistId: string
@@ -198,6 +295,12 @@ function buildReceipt(playlist: Playlist, input: SellInput, receiptId: string, a
     escrowCloseTx: null,
     decidedAt: null,
     statusReason: null,
+    cycle: playlist.cycle,
+    holdsCycle: playlist.cycle,
+    lastCycle: null,
+    termCheckedAt: null,
+    termPresent: null,
+    removedEarlyAt: null,
     spot: input.spot,
     amountAtomic: input.amountAtomic,
     amount: input.amount,
@@ -210,7 +313,6 @@ function buildReceipt(playlist: Playlist, input: SellInput, receiptId: string, a
     placement: { ...NEW_PLACEMENT },
     id: receiptId,
     playlistId: playlist.id,
-    cycle: playlist.cycle,
     currency: 'USDC',
     decimals: USDC_DECIMALS,
     paymentMethod: input.paymentMethod,
@@ -285,7 +387,7 @@ export function publicTerms(pricing: Pricing = DEFAULT_PRICING) {
 }
 
 /** Fields a curator can change on their playlist. */
-export type PlaylistPatch = Partial<Pick<Playlist, 'name' | 'curatorWallet' | 'pricing'>>
+export type PlaylistPatch = Partial<Pick<Playlist, 'name' | 'curatorWallet' | 'pricing' | 'cycleStartedAt'>>
 
 export type NewPlaylist = { id: string; name: string; curator: string; curatorId: string; curatorWallet: string }
 
@@ -324,6 +426,7 @@ function emptyPlaylist(input: NewPlaylist): Playlist {
     spotifyBaseOffset: 0,
     spotifyConnectedAt: null,
     cycle: 1,
+    cycleStartedAt: new Date().toISOString(),
     status: 'open',
     spotsPerCycle: SPOTS_PER_CYCLE,
     curatorWallet: input.curatorWallet,
@@ -335,7 +438,11 @@ function emptyPlaylist(input: NewPlaylist): Playlist {
 
 // --- in-memory backend ------------------------------------------------------
 
-function seed(): { playlists: Map<string, Playlist>; receipts: Map<string, Receipt> } {
+function seed(): {
+  playlists: Map<string, Playlist>
+  receipts: Map<string, Receipt>
+  waitlist: Map<string, WaitlistEntry>
+} {
   const demo: Playlist = {
     id: 'demo',
     name: 'Pitch402 Demo Cycle',
@@ -348,6 +455,7 @@ function seed(): { playlists: Map<string, Playlist>; receipts: Map<string, Recei
     spotifyBaseOffset: 0,
     spotifyConnectedAt: null,
     cycle: 1,
+    cycleStartedAt: new Date().toISOString(),
     status: 'open',
     spotsPerCycle: SPOTS_PER_CYCLE,
     curatorWallet: null,
@@ -355,7 +463,7 @@ function seed(): { playlists: Map<string, Playlist>; receipts: Map<string, Recei
     pricing: DEFAULT_PRICING,
     sold: [],
   }
-  return { playlists: new Map([[demo.id, demo]]), receipts: new Map() }
+  return { playlists: new Map([[demo.id, demo]]), receipts: new Map(), waitlist: new Map() }
 }
 
 /**
@@ -365,6 +473,8 @@ function seed(): { playlists: Map<string, Playlist>; receipts: Map<string, Recei
  */
 const globalForStore = globalThis as unknown as { __pitch402Store?: ReturnType<typeof seed> }
 const state = (globalForStore.__pitch402Store ??= seed())
+// A store created by an older build in the same dev process has no waitlist.
+state.waitlist ??= new Map()
 
 const memory = {
   async listPlaylists(): Promise<Playlist[]> {
@@ -471,6 +581,81 @@ const memory = {
     const playlist = state.playlists.get(playlistId)
     if (playlist) playlist.spotifyFollowers = followers
   },
+
+  async advanceCycle(playlist: Playlist, to: number, startedAt: string): Promise<Playlist> {
+    const stored = state.playlists.get(playlist.id) ?? playlist
+    if (stored.cycle >= to) return stored
+    for (const s of stored.sold) {
+      const next = rollover(s, to)
+      if (next === 'carry') s.holdsCycle = to
+      else if (next === 'complete') {
+        s.status = 'completed'
+        s.statusReason = `term served through cycle ${s.lastCycle ?? s.holdsCycle}`
+      }
+    }
+    stored.sold = stored.sold.filter((s) => s.holdsCycle === to)
+    stored.cycle = to
+    stored.cycleStartedAt = startedAt
+    if (stored.status !== 'closed') stored.status = spotsRemaining(stored) === 0 ? 'full' : 'open'
+    return stored
+  },
+
+  async listTermWork(): Promise<Receipt[]> {
+    return [...state.receipts.values()].filter(
+      (r) => (r.status === 'placed' || r.status === 'completed') && r.placement.status === 'placed',
+    )
+  },
+
+  async joinWaitlist(input: WaitlistInput): Promise<{ entry: WaitlistEntry; created: boolean }> {
+    const entries = [...state.waitlist.values()].filter((e) => e.playlistId === input.playlistId && e.cycle === input.cycle)
+    const existing = entries.find((e) => e.wallet === input.wallet)
+    if (existing) return { entry: existing, created: false }
+    if (entries.length >= WAITLIST_MAX) throw new WaitlistFullError()
+    const entry = newWaitlistEntry(input)
+    state.waitlist.set(entry.id, entry)
+    return { entry, created: true }
+  },
+
+  async listWaitlist(playlistId: string, cycle: number): Promise<WaitlistEntry[]> {
+    return [...state.waitlist.values()]
+      .filter((e) => e.playlistId === playlistId && e.cycle === cycle)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  },
+
+  async setWaitlistClaim(id: string, receiptId: string | null): Promise<void> {
+    const entry = state.waitlist.get(id)
+    if (entry) Object.assign(entry, { status: receiptId ? 'claimed' : 'waiting', receiptId })
+  },
+}
+
+/**
+ * What a cycle change does to one submission:
+ *   carry    — keeps its spot number in the new cycle (a review still in
+ *              progress, or a placement whose term covers the new cycle)
+ *   complete — a placement whose term has ended
+ *   leave    — anything that no longer holds a spot
+ */
+export function rollover(s: SoldSpot, to: number): 'carry' | 'complete' | 'leave' {
+  if (s.status === 'pending_review' || s.status === 'accepted') return 'carry'
+  if (s.status === 'placed' || s.status === 'legacy') {
+    return (s.lastCycle ?? s.holdsCycle) >= to ? 'carry' : 'complete'
+  }
+  return 'leave'
+}
+
+function newWaitlistEntry(input: WaitlistInput): WaitlistEntry {
+  return {
+    id: `wait_${randomUUID().replace(/-/g, '')}`,
+    playlistId: input.playlistId,
+    cycle: input.cycle,
+    wallet: input.wallet,
+    trackUri: input.trackUri,
+    term: input.term,
+    contact: input.contact,
+    createdAt: new Date().toISOString(),
+    status: 'waiting',
+    receiptId: null,
+  }
 }
 
 // --- postgres backend -------------------------------------------------------
@@ -480,6 +665,7 @@ type PlaylistRow = {
   name: string
   curator: string
   cycle: number
+  cycle_started_at: string
   status: string
   spots_per_cycle: number
   spotify_playlist_id: string | null
@@ -519,6 +705,39 @@ type SpotRow = {
   escrow_close_tx: string | null
   decided_at: string | null
   status_reason: string | null
+  holds_cycle: number | null
+  last_cycle: number | null
+  term_checked_at: string | null
+  term_present: boolean | null
+  removed_early_at: string | null
+}
+
+type WaitlistRow = {
+  id: string
+  playlist_id: string
+  cycle: number
+  wallet: string
+  track_uri: string
+  term: string
+  contact: string | null
+  created_at: string
+  status: 'waiting' | 'claimed'
+  receipt_id: string | null
+}
+
+function toWaitlist(row: WaitlistRow): WaitlistEntry {
+  return {
+    id: row.id,
+    playlistId: row.playlist_id,
+    cycle: row.cycle,
+    wallet: row.wallet,
+    trackUri: row.track_uri,
+    term: row.term as Term,
+    contact: row.contact,
+    createdAt: row.created_at,
+    status: row.status,
+    receiptId: row.receipt_id,
+  }
 }
 
 function toSold(row: SpotRow): SoldSpot {
@@ -531,6 +750,12 @@ function toSold(row: SpotRow): SoldSpot {
     escrowCloseTx: row.escrow_close_tx,
     decidedAt: row.decided_at,
     statusReason: row.status_reason,
+    cycle: row.cycle,
+    holdsCycle: row.holds_cycle ?? row.cycle,
+    lastCycle: row.last_cycle,
+    termCheckedAt: row.term_checked_at,
+    termPresent: row.term_present,
+    removedEarlyAt: row.removed_early_at,
     spot: row.spot,
     amountAtomic: row.amount_atomic,
     amount: row.amount,
@@ -549,7 +774,6 @@ function toReceipt(row: SpotRow): Receipt {
     ...toSold(row),
     id: row.id,
     playlistId: row.playlist_id,
-    cycle: row.cycle,
     currency: 'USDC',
     decimals: USDC_DECIMALS,
     paymentMethod: row.payment_method as 'x402',
@@ -571,6 +795,7 @@ function toPlaylist(row: PlaylistRow, sold: SoldSpot[]): Playlist {
     spotifyBaseOffset: row.spotify_base_offset,
     spotifyConnectedAt: row.spotify_connected_at,
     cycle: row.cycle,
+    cycleStartedAt: row.cycle_started_at,
     status: row.status as Playlist['status'],
     spotsPerCycle: row.spots_per_cycle,
     curatorWallet: row.curator_wallet,
@@ -630,6 +855,7 @@ const postgres = {
         id: receipt.id,
         playlist_id: playlist.id,
         cycle: playlist.cycle,
+        holds_cycle: playlist.cycle,
         spot: input.spot,
         amount_atomic: input.amountAtomic,
         amount: input.amount,
@@ -652,6 +878,8 @@ const postgres = {
 
     if (error) {
       if (isUniqueViolation(error)) throw new SpotTakenError(input.spot)
+      // Raised by the spots insert trigger in 004_cycles_waitlist.sql.
+      if (error.code === CYCLE_CHANGED) throw new CycleChangedError()
       throw new Error(`sellSpot: ${error.message}`)
     }
 
@@ -697,6 +925,10 @@ const postgres = {
     if (patch.escrowCloseTx !== undefined) row.escrow_close_tx = patch.escrowCloseTx
     if (patch.decidedAt !== undefined) row.decided_at = patch.decidedAt
     if (patch.statusReason !== undefined) row.status_reason = patch.statusReason
+    if (patch.lastCycle !== undefined) row.last_cycle = patch.lastCycle
+    if (patch.termCheckedAt !== undefined) row.term_checked_at = patch.termCheckedAt
+    if (patch.termPresent !== undefined) row.term_present = patch.termPresent
+    if (patch.removedEarlyAt !== undefined) row.removed_early_at = patch.removedEarlyAt
     const { error } = await db().from('spots').update(row).eq('id', receiptId)
     if (error) throw new Error(`updateSubmission: ${error.message}`)
     if (patch.status !== undefined) {
@@ -731,6 +963,7 @@ const postgres = {
     if (patch.name !== undefined) row.name = patch.name
     if (patch.curatorWallet !== undefined) row.curator_wallet = patch.curatorWallet
     if (patch.pricing !== undefined) Object.assign(row, pricingToRow(patch.pricing))
+    if (patch.cycleStartedAt !== undefined) row.cycle_started_at = patch.cycleStartedAt
     const { error } = await db().from('playlists').update(row).eq('id', id)
     if (error) throw new Error(`updatePlaylist: ${error.message}`)
     return (await postgres.getPlaylist(id)) ?? null
@@ -778,14 +1011,114 @@ const postgres = {
     const { error } = await db().from('playlists').update({ spotify_followers: followers }).eq('id', playlistId)
     if (error) throw new Error(`setSpotifyFollowers: ${error.message}`)
   },
+
+  /**
+   * One transaction in Postgres (pitch402_advance_cycle in
+   * 004_cycles_waitlist.sql): it locks the playlist row, rolls submissions
+   * over or completes them, and moves the cycle. Two servers advancing the
+   * same playlist at once do the work once; the second sees the new cycle and
+   * does nothing.
+   */
+  async advanceCycle(playlist: Playlist, to: number, startedAt: string): Promise<Playlist> {
+    const { error } = await db().rpc('pitch402_advance_cycle', {
+      p_playlist: playlist.id,
+      p_from: playlist.cycle,
+      p_to: to,
+      p_started: startedAt,
+    })
+    if (error) throw new Error(`advanceCycle: ${error.message}`)
+    const fresh = await postgres.getPlaylist(playlist.id)
+    if (!fresh) return playlist
+    await syncStatus(fresh)
+    return fresh
+  },
+
+  async listTermWork(): Promise<Receipt[]> {
+    const { data, error } = await db()
+      .from('spots')
+      .select('*')
+      .in('status', ['placed', 'completed'])
+      .eq('placement->>status', 'placed')
+    if (error) throw new Error(`listTermWork: ${error.message}`)
+    return (data ?? []).map((row) => toReceipt(row as SpotRow))
+  },
+
+  async joinWaitlist(input: WaitlistInput): Promise<{ entry: WaitlistEntry; created: boolean }> {
+    const existing = await waitlistEntryFor(input.playlistId, input.cycle, input.wallet)
+    if (existing) return { entry: existing, created: false }
+    const { count, error: countError } = await db()
+      .from('waitlist')
+      .select('id', { count: 'exact', head: true })
+      .eq('playlist_id', input.playlistId)
+      .eq('cycle', input.cycle)
+    if (countError) throw new Error(`joinWaitlist: ${countError.message}`)
+    if ((count ?? 0) >= WAITLIST_MAX) throw new WaitlistFullError()
+    const entry = newWaitlistEntry(input)
+    const { error } = await db().from('waitlist').insert({
+      id: entry.id,
+      playlist_id: entry.playlistId,
+      cycle: entry.cycle,
+      wallet: entry.wallet,
+      track_uri: entry.trackUri,
+      term: entry.term,
+      contact: entry.contact,
+      created_at: entry.createdAt,
+      status: entry.status,
+    })
+    if (error) {
+      // Same wallet joining twice at once: the unique index picks one.
+      if (isUniqueViolation(error)) {
+        const winner = await waitlistEntryFor(input.playlistId, input.cycle, input.wallet)
+        if (winner) return { entry: winner, created: false }
+      }
+      throw new Error(`joinWaitlist: ${error.message}`)
+    }
+    return { entry, created: true }
+  },
+
+  async listWaitlist(playlistId: string, cycle: number): Promise<WaitlistEntry[]> {
+    const { data, error } = await db()
+      .from('waitlist')
+      .select('*')
+      .eq('playlist_id', playlistId)
+      .eq('cycle', cycle)
+      .order('created_at', { ascending: true })
+      .limit(WAITLIST_MAX)
+    if (error) throw new Error(`listWaitlist: ${error.message}`)
+    return (data ?? []).map((row) => toWaitlist(row as WaitlistRow))
+  },
+
+  async setWaitlistClaim(id: string, receiptId: string | null): Promise<void> {
+    const { error } = await db()
+      .from('waitlist')
+      .update({ status: receiptId ? 'claimed' : 'waiting', receipt_id: receiptId })
+      .eq('id', id)
+    if (error) throw new Error(`setWaitlistClaim: ${error.message}`)
+  },
 }
 
+/** SQLSTATE raised when a sale targets a cycle that has already ended. */
+const CYCLE_CHANGED = 'P0402'
+
+async function waitlistEntryFor(playlistId: string, cycle: number, wallet: string): Promise<WaitlistEntry | null> {
+  const { data, error } = await db()
+    .from('waitlist')
+    .select('*')
+    .eq('playlist_id', playlistId)
+    .eq('cycle', cycle)
+    .eq('wallet', wallet)
+    .maybeSingle()
+  if (error) throw new Error(`waitlist: ${error.message}`)
+  return data ? toWaitlist(data as WaitlistRow) : null
+}
+
+/** Every submission held in this cycle, including 3m/1y placements rolled in from earlier ones. */
 async function loadSold(playlistId: string, cycle: number): Promise<SoldSpot[]> {
   const { data, error } = await db()
     .from('spots')
     .select('*')
     .eq('playlist_id', playlistId)
-    .eq('cycle', cycle)
+    .eq('holds_cycle', cycle)
     .order('spot', { ascending: true })
   if (error) throw new Error(`loadSold: ${error.message}`)
   return (data ?? []).map((row) => toSold(row as SpotRow))
@@ -802,8 +1135,28 @@ export function storageBackend(): 'supabase' | 'memory' {
   return dbEnabled() ? 'supabase' : 'memory'
 }
 
-export const listPlaylists = (): Promise<Playlist[]> => backend().listPlaylists()
-export const getPlaylist = (id: string): Promise<Playlist | undefined> => backend().getPlaylist(id)
+/**
+ * Every read of a playlist moves it to its current cycle first. Cycles are a
+ * fixed length, so "which cycle is it?" is a function of the clock; nothing
+ * has to be scheduled for a cycle to end on time. A server that was idle for
+ * several cycles jumps straight to the current one.
+ */
+async function current(playlist: Playlist): Promise<Playlist> {
+  const length = cycleLengthMs()
+  const started = Date.parse(playlist.cycleStartedAt)
+  const elapsed = Math.floor((Date.now() - started) / length)
+  if (!Number.isFinite(elapsed) || elapsed < 1) return playlist
+  const startedAt = new Date(started + elapsed * length).toISOString()
+  return backend().advanceCycle(playlist, playlist.cycle + elapsed, startedAt)
+}
+
+export const listPlaylists = async (): Promise<Playlist[]> =>
+  Promise.all((await backend().listPlaylists()).map(current))
+
+export const getPlaylist = async (id: string): Promise<Playlist | undefined> => {
+  const playlist = await backend().getPlaylist(id)
+  return playlist ? current(playlist) : undefined
+}
 export const getReceipt = (id: string): Promise<Receipt | undefined> => backend().getReceipt(id)
 
 /**
@@ -860,3 +1213,22 @@ export const attachSpotifyPlaylist = (playlistId: string, meta: SpotifyPlaylistM
 /** Follower count, refreshed from Spotify. The one audience number the Web API gives us. */
 export const setSpotifyFollowers = (playlistId: string, followers: number | null): Promise<void> =>
   backend().setSpotifyFollowers(playlistId, followers)
+
+/**
+ * Placements the daily term sweep has to look at: live ones, to confirm the
+ * track is still on the playlist, and finished ones that are still on it, to
+ * take them off.
+ */
+export const listTermWork = (): Promise<Receipt[]> => backend().listTermWork()
+
+/** Join a cycle's waitlist. Joining twice returns the first entry. Throws WaitlistFullError at WAITLIST_MAX. */
+export const joinWaitlist = (input: WaitlistInput): Promise<{ entry: WaitlistEntry; created: boolean }> =>
+  backend().joinWaitlist(input)
+
+/** A cycle's waitlist, oldest first. */
+export const listWaitlist = (playlistId: string, cycle: number): Promise<WaitlistEntry[]> =>
+  backend().listWaitlist(playlistId, cycle)
+
+/** Mark a waitlist entry as used by a purchase, or give it back when that purchase did not settle. */
+export const setWaitlistClaim = (id: string, receiptId: string | null): Promise<void> =>
+  backend().setWaitlistClaim(id, receiptId)

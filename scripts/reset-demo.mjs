@@ -169,6 +169,14 @@ if (settlements.length) {
   console.log(`  db       deleted ${settlements.length} settlement row(s)`)
 }
 
+// Waitlist entries (migration 004). Absent before that migration, so a failure here is not fatal.
+try {
+  await rest(`waitlist?playlist_id=eq.${playlistId}`, { method: 'DELETE' })
+  console.log(`  db       cleared the waitlist`)
+} catch {
+  console.log(`  db       no waitlist table (migration 004 not applied)`)
+}
+
 if (playlist.status !== 'open') {
   await rest(`playlists?id=eq.${playlistId}`, { method: 'PATCH', body: JSON.stringify({ status: 'open' }) })
   console.log(`  db       status ${playlist.status} -> open`)
