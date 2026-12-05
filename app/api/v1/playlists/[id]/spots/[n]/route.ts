@@ -30,7 +30,7 @@ import { cycleEnd, priorityEntry, priorityFor, type Priority } from '@/lib/cycle
 import { normalizeTrackUri, trackIdFrom } from '@/lib/track'
 import { curatorWalletFor, reviewDeadline, serializeSubmission } from '@/lib/review'
 import { feeFor } from '@/lib/fees'
-import { escrowEnabled } from '@/lib/escrow'
+import { escrowEnabled, escrowVersionMismatch } from '@/lib/escrow'
 import { acceptsList, resolveNetwork } from '@/lib/networks'
 import { SpotifyError, getTrack, serializeTrack, spotifyConfigured, type SpotifyTrack } from '@/lib/spotify'
 import {
@@ -51,6 +51,12 @@ const ROUTE_PATTERN = '/api/v1/playlists/[id]/spots/[n]'
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string; n: string }> }) {
   const { id, n } = await params
   const base = baseUrl(req)
+
+  const mismatch = escrowVersionMismatch()
+  if (mismatch) {
+    console.error(`[escrow] ${mismatch}`)
+    return error(503, 'escrow_not_v3', 'Reviews are paused while the server switches escrow contracts. Nothing was charged; try again shortly.')
+  }
 
   const playlist = await getPlaylist(id)
   if (!playlist) {

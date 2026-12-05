@@ -22,7 +22,7 @@ import {
 } from 'viem'
 import { nonceManager, privateKeyToAccount } from 'viem/accounts'
 import { baseSepolia } from 'viem/chains'
-import { ESCROW_ADDRESS } from '@/config/pitch402.config'
+import { ESCROW_ADDRESS, ESCROW_V3_ADDRESS } from '@/config/pitch402.config'
 
 export const ESCROW_ABI = [
   {
@@ -99,6 +99,17 @@ function operatorKey(): Hex | null {
 /** Escrow is on when the contract address and the operator key are both configured. */
 export function escrowEnabled(): boolean {
   return ESCROW_ADDRESS !== null && operatorKey() !== null
+}
+
+/**
+ * The server speaks the v3 contract (decide/cancel). If PITCH402_ESCROW_ADDRESS
+ * still names an older deployment, a review opened there could never be decided
+ * and the artist would wait out the deadline for a refund. Buys refuse instead.
+ */
+export function escrowVersionMismatch(): string | null {
+  if (!escrowEnabled()) return null
+  if (ESCROW_ADDRESS!.toLowerCase() === ESCROW_V3_ADDRESS.toLowerCase()) return null
+  return `PITCH402_ESCROW_ADDRESS is ${ESCROW_ADDRESS}, not the v3 contract ${ESCROW_V3_ADDRESS}`
 }
 
 export function escrowAddress(): Address {

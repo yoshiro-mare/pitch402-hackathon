@@ -34,7 +34,7 @@ Decisions (2026-12-05, by the project owner):
 
 | Version | Address (Base Sepolia) | Paid out on | Status |
 |---|---|---|---|
-| v3 | see `ESCROW_V3_ADDRESS` in [config/pitch402.config.ts](../config/pitch402.config.ts) | `decide`, accept or decline | Current |
+| v3 | [`0x36fC2842515CC3C57c4BcAd3F643bd48D1F1596b`](https://sepolia.basescan.org/address/0x36fC2842515CC3C57c4BcAd3F643bd48D1F1596b), deployed 2026-12-05 | `decide`, accept or decline | Current |
 | v2 | [`0x80E20fCa66bd62E5872d98109715260993EDdb13`](https://sepolia.basescan.org/address/0x80E20fCa66bd62E5872d98109715260993EDdb13) | `release` after a verified placement | Retired. No review was open when the server switched |
 | v1 | [`0x3511608cf001a4391c70aa8454b81193247fdaA0`](https://sepolia.basescan.org/address/0x3511608cf001a4391c70aa8454b81193247fdaA0) | `release`, no fee | Retired |
 

@@ -75,11 +75,15 @@ Full table and sources in [docs/REVIEWS.md](docs/REVIEWS.md).
 - `npm run test:api` and `test:curator` against a local production build (in-memory store): all passed.
 - Landing and `/agents` rendered in headless Chrome at 1440px.
 
-### Still to do for v3 to be live
+### Deployment
 
-- Deploy PitchEscrow v3 to Base Sepolia, set `ESCROW_V3_ADDRESS` in config and `PITCH402_ESCROW_ADDRESS` on Vercel.
-- Run `supabase/migrations/005_pay_for_decision.sql` on the production database.
-- Re-run `agent/allow-escrow.ts` so the Privy agent wallet's policy allows the new contract.
+| Step | State |
+|---|---|
+| PitchEscrow v3 on Base Sepolia: [`0x36fC2842515CC3C57c4BcAd3F643bd48D1F1596b`](https://sepolia.basescan.org/address/0x36fC2842515CC3C57c4BcAd3F643bd48D1F1596b) | Deployed 2026-12-05. Read back onchain: `VERSION` 3, owner `0x6918…17B5`, operator `0xB307…9679`, Base Sepolia USDC, `feeBps` 1000, fee to the owner, nothing unallocated |
+| `ESCROW_V3_ADDRESS` in config | Set |
+| Buyer agent's Privy policy | Payee moved from v2 to v3 with `agent/allow-escrow.ts`; chain, asset and ceiling unchanged |
+| **Guard:** buys answer `503 escrow_not_v3` while `PITCH402_ESCROW_ADDRESS` is not the v3 contract | Added. Without it, a server still pointed at v2 would open reviews the v2 contract can never decide, and artists would wait 72 hours for a refund. Nothing is charged while it is refusing |
+| `PITCH402_ESCROW_ADDRESS` on Vercel, and migration 005 | Done by the project owner |
 
 ## Design: the live console uses the same pieces
 

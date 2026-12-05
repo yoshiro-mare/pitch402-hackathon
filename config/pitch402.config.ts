@@ -275,11 +275,12 @@ export const TRUST_MIN_RATED = 5
 export const TRUST_MIN_KEPT_SAMPLE = 5
 
 /**
- * PitchEscrow v3 (pay for a decision). Filled in at deployment; until then the
- * entry below reads "pending deployment" and the server refuses to open v3
- * reviews against a v2 address. See docs/REVIEWS.md.
+ * PitchEscrow v3 (pay for a decision), deployed to Base Sepolia on 2026-12-05.
+ * PITCH402_ESCROW_ADDRESS must equal this, or buys answer 503 escrow_not_v3
+ * (lib/escrow.ts escrowVersionMismatch) rather than open reviews that the v2
+ * contract could never decide. See docs/ESCROW.md.
  */
-export const ESCROW_V3_ADDRESS = '0x0000000000000000000000000000000000000000'
+export const ESCROW_V3_ADDRESS = '0x36fC2842515CC3C57c4BcAd3F643bd48D1F1596b'
 export const ESCROW_V3_FROM = '2026-12-05'
 
 /**
