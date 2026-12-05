@@ -1,19 +1,27 @@
 /**
- * Cycles, terms and the next-cycle waitlist. See docs/CYCLES.md.
+ * Cycles, review slots, the "kept" check and the next-cycle waitlist.
+ * See docs/CYCLES.md.
  *
  *   cycle N opens ── 30 days ──> cycle N+1 opens
- *     • reviews still in progress and 3m/1y placements whose term covers N+1
- *       roll over, keeping their spot number
- *     • placements whose term ended become `completed`; the daily sweep takes
- *       the track off the curator's playlist
+ *     • each cycle has SPOTS_PER_CYCLE review slots; decided reviews keep
+ *       their slot in the cycle they used, reviews still waiting roll over
+ *     • v2 3m/1y placements keep the paid term they bought; when it ends they
+ *       become `completed` and the daily sweep takes the track off
  *     • wallets on N+1's waitlist get WAITLIST_PRIORITY_HOURS to buy first
  *
- * The rules are enforced honestly but without moving money: the escrow is
- * released once, when the placement is verified. If a curator removes a track
- * before its term ends, the daily check records it on the submission
- * (`removed_early_at`) as a public mark against the curator.
+ * Since v3 nobody pays for how long a track stays. After an accept, the daily
+ * check watches the playlist for KEEP_WATCH_DAYS and records the first time
+ * the track is gone (`removed_early_at`), so the public record can say whether
+ * a curator keeps what they accept. Pitch402 never removes a v3 track itself.
  */
-import { TERM_CYCLES, cycleLengthMs, waitlistPriorityMs, type Term } from '@/config/pitch402.config'
+import {
+  KEEP_WATCH_DAYS,
+  KEPT_AFTER_DAYS,
+  TERM_CYCLES,
+  cycleLengthMs,
+  waitlistPriorityMs,
+  type Term,
+} from '@/config/pitch402.config'
 import { unplaceTrack } from '@/lib/placement'
 import { SpotifyError, getConnection, playlistTrackUris } from '@/lib/spotify'
 import {
@@ -25,6 +33,7 @@ import {
   updateSubmission,
   type Playlist,
   type Receipt,
+  type SoldSpot,
   type SubmissionPatch,
   type WaitlistEntry,
 } from '@/lib/store'
@@ -90,35 +99,50 @@ export function serializeCycle(base: string, playlist: Playlist, priority: Prior
           note: 'Until this time, only wallets on this cycle’s waitlist can buy. Each may buy one spot.',
         }
       : null,
+    review_slots: playlist.spotsPerCycle,
     next_cycle_waitlist: {
       cycle: playlist.cycle + 1,
       opens_at: cycleEnd(playlist),
       entries: nextWaitlistCount,
       join: full ? { method: 'POST', url: `${base}/api/v1/playlists/${playlist.id}/waitlist` } : null,
       note: full
-        ? 'This cycle is full. Joining the next cycle’s waitlist is free; you pay through x402 when it opens.'
-        : 'The waitlist opens when every spot in this cycle is taken.',
+        ? 'Every review slot in this cycle is taken. Joining the next cycle’s waitlist is free; you pay through x402 when it opens.'
+        : 'The waitlist opens when every review slot in this cycle is taken.',
     },
-    terms: Object.fromEntries(
-      (Object.keys(TERM_CYCLES) as Term[]).map((term) => [
-        term,
-        { cycles: termCycles(term), ends_at_if_placed_now: cycleEnd(playlist, lastCycleIfPlacedNow(playlist, term)) },
-      ]),
-    ),
-    note: 'Each cycle is a fixed length. A placement runs until the end of the last cycle its term covers, so buying late in a cycle gets less time in it. 3m and 1y placements keep their spot number in the cycles that follow.',
+    note: 'A cycle is a fixed 30 days with a fixed number of review slots, so a curator is never asked for more reviews than they offered. The price does not depend on the slot or the date. An accepted track stays on the playlist for as long as the curator chooses; Pitch402 records whether it was kept.',
   }
 }
 
-/** Where a submission stands against its paid term. */
+/**
+ * Where a submission stands on the curator's playlist over time.
+ *   v3 accepted: watched for KEEP_WATCH_DAYS after it was added; `kept` once
+ *     a check KEPT_AFTER_DAYS or more after adding still found it
+ *   v2 placed: the paid term it bought
+ */
 export function serializeTerm(receipt: Receipt, playlist: Playlist) {
+  if (receipt.status === 'accepted') {
+    const placedAt = receipt.placement.placedAt
+    return {
+      model: 'kept_check' as const,
+      status: keptStatus(receipt),
+      added_at: placedAt,
+      watched_until: placedAt ? new Date(Date.parse(placedAt) + KEEP_WATCH_DAYS * 86_400_000).toISOString() : null,
+      kept_after_days: KEPT_AFTER_DAYS,
+      last_checked_at: receipt.termCheckedAt,
+      on_playlist_at_last_check: receipt.termPresent,
+      removed_at: receipt.removedEarlyAt,
+      note: 'The curator decides how long an accepted track stays; nobody paid for a length of time. Pitch402 checks the playlist daily for 30 days and records the first time the track is gone.',
+    }
+  }
   const cycles = termCycles(receipt.term)
   const lastCycle = receipt.lastCycle
   let status: 'not_started' | 'active' | 'removed_early' | 'completed' | 'not_applicable'
   if (receipt.status === 'completed') status = receipt.removedEarlyAt ? 'removed_early' : 'completed'
   else if (receipt.status === 'placed' || receipt.status === 'legacy') status = receipt.removedEarlyAt ? 'removed_early' : 'active'
-  else if (receipt.status === 'pending_review' || receipt.status === 'accepted') status = 'not_started'
+  else if (receipt.status === 'pending_review') status = 'not_started'
   else status = 'not_applicable'
   return {
+    model: 'v2_paid_term' as const,
     term: receipt.term,
     cycles,
     status,
@@ -130,16 +154,37 @@ export function serializeTerm(receipt: Receipt, playlist: Playlist) {
     on_playlist_at_last_check: receipt.termPresent,
     removed_early_at: receipt.removedEarlyAt,
     note:
-      status === 'removed_early'
-        ? 'A term check found this track missing from the curator’s playlist before its term ended. The escrow had already been released; this is recorded as a public mark against the curator.'
-        : status === 'active'
-          ? 'Checked daily against the curator’s Spotify playlist until the term ends. Pitch402 then takes the track off.'
-          : status === 'not_started'
-            ? 'The term starts in the cycle the placement is verified in.'
+      status === 'not_started'
+        ? 'Waiting for the curator’s decision. If accepted, the track is added to the playlist right away.'
+        : status === 'removed_early'
+          ? 'v2: a term check found this track missing before its paid term ended.'
+          : status === 'active'
+            ? 'v2: checked daily until the paid term ends. Pitch402 then takes the track off.'
             : status === 'completed'
-              ? 'The paid term ended.'
-              : 'No placement, so no term.',
+              ? 'v2: the paid term ended.'
+              : 'No placement.',
   }
+}
+
+/**
+ * For an accepted (v3) track:
+ *   not_added  the Spotify write has not succeeded
+ *   watching   added, and no check KEPT_AFTER_DAYS or more after adding yet
+ *   kept       a check KEPT_AFTER_DAYS or more after adding found it, and it was never missing before then
+ *   removed    found missing before KEPT_AFTER_DAYS
+ */
+export function keptStatus(r: SoldSpot): 'not_added' | 'watching' | 'kept' | 'removed' {
+  const placedAt = r.placement.placedAt
+  if (!placedAt) return 'not_added'
+  const keptAt = Date.parse(placedAt) + KEPT_AFTER_DAYS * 86_400_000
+  if (r.removedEarlyAt && Date.parse(r.removedEarlyAt) < keptAt) return 'removed'
+  if (r.termCheckedAt && Date.parse(r.termCheckedAt) >= keptAt) {
+    // First miss at or after the mark still means it was there through the mark,
+    // unless this very check is the miss and no earlier check saw it after the mark.
+    if (r.termPresent || (r.removedEarlyAt && Date.parse(r.removedEarlyAt) > keptAt)) return 'kept'
+    return 'removed'
+  }
+  return 'watching'
 }
 
 /** Look up what serializeCycle needs and build it. */
@@ -174,7 +219,8 @@ async function recordCheck(receipt: Receipt, present: boolean, now: string): Pro
  * placed submission: the answer comes from Spotify, not from the caller.
  */
 export async function checkTerm(playlist: Playlist, receipt: Receipt): Promise<{ checked: boolean; reason?: string }> {
-  if (receipt.status !== 'placed') return { checked: false, reason: `submission is ${receipt.status}` }
+  if (receipt.status !== 'placed' && receipt.status !== 'accepted') return { checked: false, reason: `submission is ${receipt.status}` }
+  if (receipt.placement.status !== 'placed') return { checked: false, reason: 'The track has not been added to the playlist yet.' }
   const connection = playlist.spotifyPlaylistId ? await getConnection(playlist.id) : null
   if (!connection || !playlist.spotifyPlaylistId) {
     return { checked: false, reason: 'The curator’s Spotify connection is missing, so the playlist cannot be read.' }
@@ -224,12 +270,14 @@ export async function sweepTerms() {
       const uris = await playlistTrackUris(connection, playlist.spotifyPlaylistId)
       summary.playlists_read += 1
       const liveUris = new Set(
-        playlist.sold.filter((s) => s.status === 'placed' || s.status === 'legacy').map((s) => s.trackUri),
+        playlist.sold
+          .filter((s) => s.status === 'placed' || s.status === 'legacy' || s.status === 'accepted')
+          .map((s) => s.trackUri),
       )
 
       for (const receipt of receipts) {
         try {
-          if (receipt.status === 'placed') {
+          if (receipt.status === 'placed' || receipt.status === 'accepted') {
             const present = uris.has(receipt.trackUri)
             summary.checked += 1
             if (!present) summary.missing += 1

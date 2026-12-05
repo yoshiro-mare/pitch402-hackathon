@@ -1,6 +1,6 @@
 import { type NextRequest } from 'next/server'
 import { getAddress, isAddress } from 'viem'
-import { DEFAULT_TERM, WAITLIST_MAX, WAITLIST_PRIORITY_HOURS, isValidTerm } from '@/config/pitch402.config'
+import { DEFAULT_TERM, WAITLIST_MAX, WAITLIST_PRIORITY_HOURS, isPurchasableTerm } from '@/config/pitch402.config'
 import { baseUrl, error, json } from '@/lib/http'
 import { cycleEnd, priorityFor } from '@/lib/cycle'
 import { WaitlistFullError, getPlaylist, joinWaitlist, listWaitlist, nextFreeSpot, type Playlist, type WaitlistEntry } from '@/lib/store'
@@ -24,12 +24,12 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
   if (playlist.status !== 'full') {
     const next = nextFreeSpot(playlist)
-    return error(409, 'cycle_open', `cycle ${playlist.cycle} still has free spots; buy one instead`, {
+    return error(409, 'cycle_open', `cycle ${playlist.cycle} still has free review slots; buy a review instead`, {
       next_free_spot: next,
       next_action: next
         ? { method: 'GET', url: `${base}/api/v1/playlists/${playlist.id}/quote?next=1` }
         : null,
-      note: 'The waitlist opens when every spot in the current cycle is taken.',
+      note: 'The waitlist opens when every review slot in the current cycle is taken.',
     })
   }
 
@@ -55,8 +55,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
 
   const term = body.term === undefined ? DEFAULT_TERM : body.term
-  if (typeof term !== 'string' || !isValidTerm(term)) {
-    return error(400, 'invalid_term', 'term must be one of cycle, 3m, 1y', { got: term })
+  if (typeof term !== 'string' || !isPurchasableTerm(term)) {
+    return error(400, 'term_not_offered', 'Only "cycle" is sold. A review buys a decision, not time on the playlist.', { got: term })
   }
 
   let contact: string | null = null
@@ -150,7 +150,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
           : null,
     },
     wallet: mine,
-    note: `Joining is free. When a cycle opens, its waitlisted wallets have ${WAITLIST_PRIORITY_HOURS} hours to buy one spot each, paying through x402 from the waitlisted wallet. After that anyone can buy.`,
+    note: `Joining is free. When a cycle opens, its waitlisted wallets have ${WAITLIST_PRIORITY_HOURS} hours to buy one review each, paying through x402 from the waitlisted wallet. After that anyone can buy.`,
   })
 }
 
@@ -176,7 +176,7 @@ function windowFor(playlist: Playlist) {
     priority_window: {
       starts_at: opensAt,
       hours: WAITLIST_PRIORITY_HOURS,
-      note: 'Pay from this wallet during the window. Nothing is charged to join; a place in line is not a reservation of a particular spot.',
+      note: 'Pay from this wallet during the window. Nothing is charged to join; a place in line is not a reservation of a particular slot.',
     },
   }
 }

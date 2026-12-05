@@ -20,6 +20,7 @@ contract PitchEscrowTest is Test {
     address internal feeRecipient = makeAddr("feeRecipient");
 
     bytes32 internal constant ID = keccak256("submission-1");
+    bytes32 internal constant FEEDBACK = keccak256("feedback: strong hook, mix is muddy in the low end");
     uint96 internal constant AMOUNT = 5_000_000; // 5 USDC
     uint16 internal constant FEE_BPS = 1000; // 10%
     uint96 internal constant FEE = 500_000; // 10% of AMOUNT
@@ -29,7 +30,14 @@ contract PitchEscrowTest is Test {
     event ReviewOpened(
         bytes32 indexed id, address indexed artist, address indexed curator, uint96 amount, uint40 deadline
     );
-    event ReviewReleased(bytes32 indexed id, address indexed curator, uint96 curatorAmount, uint96 fee);
+    event ReviewDecided(
+        bytes32 indexed id,
+        address indexed curator,
+        bool indexed accepted,
+        bytes32 feedbackHash,
+        uint96 curatorAmount,
+        uint96 fee
+    );
     event ReviewRefunded(bytes32 indexed id, address indexed artist, uint96 amount, PitchEscrow.RefundReason reason);
     event OperatorUpdated(address indexed previousOperator, address indexed newOperator);
     event Swept(address indexed to, uint256 amount);
@@ -70,9 +78,9 @@ contract PitchEscrowTest is Test {
         escrow.open(id, artist, curator, amount, deadline);
     }
 
-    function _release(bytes32 id) internal {
+    function _decide(bytes32 id, bool accepted) internal {
         vm.prank(operator);
-        escrow.release(id);
+        escrow.decide(id, accepted, FEEDBACK);
     }
 
     // ---------------------------------------------------------------- constructor
@@ -86,6 +94,21 @@ contract PitchEscrowTest is Test {
         assertEq(escrow.feeBps(), FEE_BPS);
         assertEq(escrow.feeRecipient(), feeRecipient);
         assertEq(escrow.MAX_FEE_BPS(), 2000);
+        assertEq(escrow.MAX_REVIEW_WINDOW(), 30 days);
+    }
+
+    function test_version_isThree() public view {
+        assertEq(escrow.VERSION(), "3");
+    }
+
+    /// @dev Pins the enum numeric values the server and indexers decode.
+    function test_enumNumericValues() public pure {
+        assertEq(uint8(PitchEscrow.Status.None), 0);
+        assertEq(uint8(PitchEscrow.Status.Pending), 1);
+        assertEq(uint8(PitchEscrow.Status.Decided), 2);
+        assertEq(uint8(PitchEscrow.Status.Refunded), 3);
+        assertEq(uint8(PitchEscrow.RefundReason.Cancelled), 0);
+        assertEq(uint8(PitchEscrow.RefundReason.Expired), 1);
     }
 
     function test_constructor_emitsFeeUpdated() public {
@@ -140,6 +163,7 @@ contract PitchEscrowTest is Test {
         assertEq(r.deadline, deadline);
         assertEq(uint8(r.status), uint8(PitchEscrow.Status.Pending));
         assertEq(r.feeBps, FEE_BPS);
+        assertFalse(r.accepted);
         assertEq(escrow.totalHeld(), AMOUNT);
         assertEq(escrow.unallocated(), 0);
     }
@@ -162,10 +186,19 @@ contract PitchEscrowTest is Test {
         escrow.open(ID, artist, curator, AMOUNT, deadline);
     }
 
-    function test_open_revertsOnReuseOfSettledId() public {
+    function test_open_revertsOnReuseOfDecidedId() public {
         _openDefault();
+        _decide(ID, true);
+        _pay(AMOUNT);
         vm.prank(operator);
-        escrow.release(ID);
+        vm.expectRevert(abi.encodeWithSelector(PitchEscrow.ReviewExists.selector, ID));
+        escrow.open(ID, artist, curator, AMOUNT, deadline);
+    }
+
+    function test_open_revertsOnReuseOfRefundedId() public {
+        _openDefault();
+        vm.prank(curator);
+        escrow.cancel(ID);
         _pay(AMOUNT);
         vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(PitchEscrow.ReviewExists.selector, ID));
@@ -242,113 +275,183 @@ contract PitchEscrowTest is Test {
         assertEq(escrow.totalHeld(), uint256(AMOUNT) * 2);
     }
 
-    // ---------------------------------------------------------------- release
+    // ---------------------------------------------------------------- decide
 
-    function test_release_happyPath() public {
+    function test_decide_acceptPaysCuratorMinusFee() public {
         _openDefault();
         vm.expectEmit(address(escrow));
-        emit ReviewReleased(ID, curator, CURATOR_NET, FEE);
+        emit ReviewDecided(ID, curator, true, FEEDBACK, CURATOR_NET, FEE);
         vm.prank(operator);
-        escrow.release(ID);
+        escrow.decide(ID, true, FEEDBACK);
 
         assertEq(usdc.balanceOf(curator), CURATOR_NET);
         assertEq(usdc.balanceOf(feeRecipient), FEE);
+        assertEq(usdc.balanceOf(artist), 0);
         assertEq(usdc.balanceOf(address(escrow)), 0);
         assertEq(escrow.totalHeld(), 0);
-        assertEq(uint8(_status(ID)), uint8(PitchEscrow.Status.Released));
+        PitchEscrow.Review memory r = escrow.getReview(ID);
+        assertEq(uint8(r.status), uint8(PitchEscrow.Status.Decided));
+        assertTrue(r.accepted);
     }
 
-    function test_release_atExactDeadline() public {
+    /// @dev Pay-for-review: a rejection pays the curator exactly like an acceptance.
+    function test_decide_rejectPaysCuratorMinusFee() public {
+        _openDefault();
+        vm.expectEmit(address(escrow));
+        emit ReviewDecided(ID, curator, false, FEEDBACK, CURATOR_NET, FEE);
+        vm.prank(operator);
+        escrow.decide(ID, false, FEEDBACK);
+
+        assertEq(usdc.balanceOf(curator), CURATOR_NET);
+        assertEq(usdc.balanceOf(feeRecipient), FEE);
+        assertEq(usdc.balanceOf(artist), 0);
+        assertEq(usdc.balanceOf(address(escrow)), 0);
+        assertEq(escrow.totalHeld(), 0);
+        PitchEscrow.Review memory r = escrow.getReview(ID);
+        assertEq(uint8(r.status), uint8(PitchEscrow.Status.Decided));
+        assertFalse(r.accepted);
+    }
+
+    /// @dev Deciding leaves every other field of the review untouched.
+    function test_decide_preservesReviewFields() public {
+        _openDefault();
+        _decide(ID, true);
+        PitchEscrow.Review memory r = escrow.getReview(ID);
+        assertEq(r.artist, artist);
+        assertEq(r.curator, curator);
+        assertEq(r.amount, AMOUNT);
+        assertEq(r.deadline, deadline);
+        assertEq(r.feeBps, FEE_BPS);
+    }
+
+    function test_decide_revertsOnZeroFeedbackHash() public {
+        _openDefault();
+        for (uint256 i; i < 2; ++i) {
+            vm.prank(operator);
+            vm.expectRevert(abi.encodeWithSelector(PitchEscrow.EmptyFeedback.selector, ID));
+            escrow.decide(ID, i == 0, bytes32(0));
+        }
+        assertEq(uint8(_status(ID)), uint8(PitchEscrow.Status.Pending));
+        assertEq(escrow.totalHeld(), AMOUNT);
+        assertEq(usdc.balanceOf(curator), 0);
+    }
+
+    function test_decide_atExactDeadline() public {
         _openDefault();
         vm.warp(deadline);
-        vm.prank(operator);
-        escrow.release(ID);
+        _decide(ID, false);
         assertEq(usdc.balanceOf(curator), CURATOR_NET);
         assertEq(usdc.balanceOf(feeRecipient), FEE);
     }
 
-    function test_release_revertsAtDeadlinePlusOne() public {
+    function test_decide_revertsAtDeadlinePlusOne() public {
         _openDefault();
         vm.warp(uint256(deadline) + 1);
-        vm.prank(operator);
-        vm.expectRevert(abi.encodeWithSelector(PitchEscrow.DeadlinePassed.selector, ID));
-        escrow.release(ID);
+        for (uint256 i; i < 2; ++i) {
+            vm.prank(operator);
+            vm.expectRevert(abi.encodeWithSelector(PitchEscrow.DeadlinePassed.selector, ID));
+            escrow.decide(ID, i == 0, FEEDBACK);
+        }
     }
 
-    function test_release_revertsForNonOperator() public {
+    function test_decide_revertsForNonOperator() public {
         _openDefault();
-        address[3] memory callers = [owner, curator, artist];
+        address[5] memory callers = [owner, curator, artist, stranger, feeRecipient];
         for (uint256 i; i < callers.length; ++i) {
             vm.prank(callers[i]);
             vm.expectRevert(PitchEscrow.NotOperator.selector);
-            escrow.release(ID);
+            escrow.decide(ID, true, FEEDBACK);
         }
     }
 
-    function test_release_revertsOnUnknownId() public {
+    function test_decide_revertsOnUnknownId() public {
         vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(PitchEscrow.NotPending.selector, ID));
-        escrow.release(ID);
+        escrow.decide(ID, true, FEEDBACK);
     }
 
-    function test_release_revertsOnDoubleRelease() public {
+    function test_decide_revertsOnDoubleDecide() public {
         _openDefault();
-        vm.prank(operator);
-        escrow.release(ID);
-        vm.prank(operator);
-        vm.expectRevert(abi.encodeWithSelector(PitchEscrow.NotPending.selector, ID));
-        escrow.release(ID);
+        _decide(ID, true);
+        // Neither the same nor the opposite outcome can be recorded twice.
+        for (uint256 i; i < 2; ++i) {
+            vm.prank(operator);
+            vm.expectRevert(abi.encodeWithSelector(PitchEscrow.NotPending.selector, ID));
+            escrow.decide(ID, i == 0, FEEDBACK);
+        }
+        assertTrue(escrow.getReview(ID).accepted);
+        assertEq(usdc.balanceOf(curator), CURATOR_NET);
     }
 
-    function test_release_revertsAfterReject() public {
+    function test_decide_revertsAfterCancel() public {
         _openDefault();
         vm.prank(curator);
-        escrow.reject(ID);
+        escrow.cancel(ID);
         vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(PitchEscrow.NotPending.selector, ID));
-        escrow.release(ID);
+        escrow.decide(ID, true, FEEDBACK);
     }
 
-    // ---------------------------------------------------------------- reject
+    function test_decide_revertsAfterRefund() public {
+        _openDefault();
+        vm.warp(uint256(deadline) + 1);
+        escrow.refund(ID);
+        vm.prank(operator);
+        vm.expectRevert(abi.encodeWithSelector(PitchEscrow.NotPending.selector, ID));
+        escrow.decide(ID, true, FEEDBACK);
+    }
 
-    function test_reject_byCurator() public {
+    // ---------------------------------------------------------------- cancel
+
+    function test_cancel_byCurator() public {
         _openDefault();
         vm.expectEmit(address(escrow));
-        emit ReviewRefunded(ID, artist, AMOUNT, PitchEscrow.RefundReason.Rejected);
+        emit ReviewRefunded(ID, artist, AMOUNT, PitchEscrow.RefundReason.Cancelled);
         vm.prank(curator);
-        escrow.reject(ID);
+        escrow.cancel(ID);
 
         assertEq(usdc.balanceOf(artist), AMOUNT);
+        assertEq(usdc.balanceOf(curator), 0);
+        assertEq(usdc.balanceOf(feeRecipient), 0);
         assertEq(escrow.totalHeld(), 0);
+        assertEq(uint8(_status(ID)), uint8(PitchEscrow.Status.Refunded));
+        assertFalse(escrow.getReview(ID).accepted);
+    }
+
+    function test_cancel_byOperator() public {
+        _openDefault();
+        vm.expectEmit(address(escrow));
+        emit ReviewRefunded(ID, artist, AMOUNT, PitchEscrow.RefundReason.Cancelled);
+        vm.prank(operator);
+        escrow.cancel(ID);
+        assertEq(usdc.balanceOf(artist), AMOUNT);
+        assertEq(usdc.balanceOf(feeRecipient), 0);
         assertEq(uint8(_status(ID)), uint8(PitchEscrow.Status.Refunded));
     }
 
-    function test_reject_byOperator() public {
-        _openDefault();
-        vm.prank(operator);
-        escrow.reject(ID);
-        assertEq(usdc.balanceOf(artist), AMOUNT);
-    }
-
-    function test_reject_afterDeadlineStillRefundsArtist() public {
+    /// @dev Cancel is allowed any time while Pending, including after the deadline (reason stays Cancelled).
+    function test_cancel_afterDeadlineStillRefundsArtist() public {
         _openDefault();
         vm.warp(uint256(deadline) + 1 days);
+        vm.expectEmit(address(escrow));
+        emit ReviewRefunded(ID, artist, AMOUNT, PitchEscrow.RefundReason.Cancelled);
         vm.prank(curator);
-        escrow.reject(ID);
+        escrow.cancel(ID);
         assertEq(usdc.balanceOf(artist), AMOUNT);
     }
 
-    function test_reject_revertsForOthers() public {
+    function test_cancel_revertsForOthers() public {
         _openDefault();
-        address[3] memory callers = [owner, artist, stranger];
+        address[4] memory callers = [owner, artist, stranger, feeRecipient];
         for (uint256 i; i < callers.length; ++i) {
             vm.prank(callers[i]);
             vm.expectRevert(PitchEscrow.NotCuratorOrOperator.selector);
-            escrow.reject(ID);
+            escrow.cancel(ID);
         }
+        assertEq(uint8(_status(ID)), uint8(PitchEscrow.Status.Pending));
     }
 
-    function test_reject_revertsForOtherReviewsCurator() public {
+    function test_cancel_revertsForOtherReviewsCurator() public {
         _openDefault();
         address otherCurator = makeAddr("otherCurator");
         _pay(AMOUNT);
@@ -357,31 +460,43 @@ contract PitchEscrowTest is Test {
 
         vm.prank(otherCurator);
         vm.expectRevert(PitchEscrow.NotCuratorOrOperator.selector);
-        escrow.reject(ID);
+        escrow.cancel(ID);
     }
 
-    function test_reject_revertsOnDoubleSettle() public {
+    function test_cancel_revertsOnDoubleCancel() public {
         _openDefault();
         vm.prank(curator);
-        escrow.reject(ID);
-        vm.prank(curator);
+        escrow.cancel(ID);
+        vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(PitchEscrow.NotPending.selector, ID));
-        escrow.reject(ID);
+        escrow.cancel(ID);
+        assertEq(usdc.balanceOf(artist), AMOUNT);
     }
 
-    function test_reject_revertsAfterRelease() public {
+    function test_cancel_revertsAfterDecide() public {
         _openDefault();
-        vm.prank(operator);
-        escrow.release(ID);
+        _decide(ID, false);
         vm.prank(curator);
         vm.expectRevert(abi.encodeWithSelector(PitchEscrow.NotPending.selector, ID));
-        escrow.reject(ID);
-    }
-
-    function test_reject_revertsOnUnknownId() public {
+        escrow.cancel(ID);
         vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(PitchEscrow.NotPending.selector, ID));
-        escrow.reject(ID);
+        escrow.cancel(ID);
+    }
+
+    function test_cancel_revertsAfterRefund() public {
+        _openDefault();
+        vm.warp(uint256(deadline) + 1);
+        escrow.refund(ID);
+        vm.prank(curator);
+        vm.expectRevert(abi.encodeWithSelector(PitchEscrow.NotPending.selector, ID));
+        escrow.cancel(ID);
+    }
+
+    function test_cancel_revertsOnUnknownId() public {
+        vm.prank(operator);
+        vm.expectRevert(abi.encodeWithSelector(PitchEscrow.NotPending.selector, ID));
+        escrow.cancel(ID);
     }
 
     // ---------------------------------------------------------------- refund
@@ -419,15 +534,26 @@ contract PitchEscrowTest is Test {
         escrow.refund(ID);
         vm.expectRevert(abi.encodeWithSelector(PitchEscrow.NotPending.selector, ID));
         escrow.refund(ID);
+        assertEq(usdc.balanceOf(artist), AMOUNT);
     }
 
-    function test_refund_revertsAfterRelease() public {
+    function test_refund_revertsAfterDecide() public {
         _openDefault();
-        vm.prank(operator);
-        escrow.release(ID);
+        _decide(ID, false);
         vm.warp(uint256(deadline) + 1);
         vm.expectRevert(abi.encodeWithSelector(PitchEscrow.NotPending.selector, ID));
         escrow.refund(ID);
+        assertEq(usdc.balanceOf(artist), 0);
+    }
+
+    function test_refund_revertsAfterCancel() public {
+        _openDefault();
+        vm.prank(curator);
+        escrow.cancel(ID);
+        vm.warp(uint256(deadline) + 1);
+        vm.expectRevert(abi.encodeWithSelector(PitchEscrow.NotPending.selector, ID));
+        escrow.refund(ID);
+        assertEq(usdc.balanceOf(artist), AMOUNT);
     }
 
     function test_refund_revertsOnUnknownId() public {
@@ -435,22 +561,21 @@ contract PitchEscrowTest is Test {
         escrow.refund(ID);
     }
 
-    /// @dev Release and refund windows never overlap: at every instant exactly one of them is possible.
-    function test_releaseAndRefundWindowsAreDisjoint() public {
+    /// @dev Decide and refund windows never overlap: at every instant exactly one of them is possible.
+    function test_decideAndRefundWindowsAreDisjoint() public {
         _openDefault();
         uint256 snap = vm.snapshotState();
 
         vm.warp(deadline);
         vm.expectRevert(abi.encodeWithSelector(PitchEscrow.DeadlineNotPassed.selector, ID));
         escrow.refund(ID);
-        vm.prank(operator);
-        escrow.release(ID); // ok
+        _decide(ID, false); // ok
 
         vm.revertToState(snap);
         vm.warp(uint256(deadline) + 1);
         vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(PitchEscrow.DeadlinePassed.selector, ID));
-        escrow.release(ID);
+        escrow.decide(ID, true, FEEDBACK);
         escrow.refund(ID); // ok
     }
 
@@ -471,6 +596,15 @@ contract PitchEscrowTest is Test {
         escrow.open(ID, artist, curator, AMOUNT, deadline);
         vm.prank(next);
         escrow.open(ID, artist, curator, AMOUNT, deadline);
+
+        vm.prank(operator);
+        vm.expectRevert(PitchEscrow.NotOperator.selector);
+        escrow.decide(ID, true, FEEDBACK);
+        vm.prank(operator);
+        vm.expectRevert(PitchEscrow.NotCuratorOrOperator.selector);
+        escrow.cancel(ID);
+        vm.prank(next);
+        escrow.decide(ID, true, FEEDBACK);
     }
 
     function test_setOperator_revertsForNonOwner() public {
@@ -522,8 +656,7 @@ contract PitchEscrowTest is Test {
         assertEq(escrow.totalHeld(), AMOUNT);
 
         // held funds still pay out
-        vm.prank(operator);
-        escrow.release(ID);
+        _decide(ID, false);
         assertEq(usdc.balanceOf(curator), CURATOR_NET);
         assertEq(usdc.balanceOf(feeRecipient), FEE);
     }
@@ -556,6 +689,7 @@ contract PitchEscrowTest is Test {
         assertEq(r.artist, address(0));
         assertEq(r.amount, 0);
         assertEq(uint8(r.status), uint8(PitchEscrow.Status.None));
+        assertFalse(r.accepted);
     }
 
     function test_unallocated_tracksBalanceMinusHeld() public {
@@ -567,44 +701,53 @@ contract PitchEscrowTest is Test {
         assertEq(escrow.unallocated(), 10_000_000 - AMOUNT);
     }
 
-    // ---------------------------------------------------------------- fee: release math
+    // ---------------------------------------------------------------- fee: decide math
 
-    function test_release_zeroFeePaysCuratorInFullAndSkipsFeeTransfer() public {
+    function test_decide_zeroFeePaysCuratorInFullAndSkipsFeeTransfer() public {
         _setFee(0, feeRecipient);
-        _openAmount(ID, AMOUNT);
-        assertEq(escrow.getReview(ID).feeBps, 0);
-
+        // No fee transfer of zero for either outcome, across the whole test.
         vm.expectCall(address(usdc), abi.encodeCall(IERC20.transfer, (feeRecipient, 0)), 0);
-        vm.expectEmit(address(escrow));
-        emit ReviewReleased(ID, curator, AMOUNT, 0);
-        _release(ID);
+        for (uint256 i; i < 2; ++i) {
+            bytes32 id = keccak256(abi.encode("zero-fee", i));
+            bool accepted = i == 0;
+            _openAmount(id, AMOUNT);
+            assertEq(escrow.getReview(id).feeBps, 0);
 
-        assertEq(usdc.balanceOf(curator), AMOUNT);
+            uint256 c0 = usdc.balanceOf(curator);
+            vm.expectEmit(address(escrow));
+            emit ReviewDecided(id, curator, accepted, FEEDBACK, AMOUNT, 0);
+            _decide(id, accepted);
+            assertEq(usdc.balanceOf(curator) - c0, AMOUNT);
+        }
         assertEq(usdc.balanceOf(feeRecipient), 0);
         assertEq(usdc.balanceOf(address(escrow)), 0);
     }
 
-    function test_release_tenPercentFee() public {
+    function test_decide_tenPercentFee() public {
         _openAmount(ID, 1_000_000); // 1 USDC
         vm.expectEmit(address(escrow));
-        emit ReviewReleased(ID, curator, 900_000, 100_000);
-        _release(ID);
+        emit ReviewDecided(ID, curator, false, FEEDBACK, 900_000, 100_000);
+        _decide(ID, false);
         assertEq(usdc.balanceOf(curator), 900_000);
         assertEq(usdc.balanceOf(feeRecipient), 100_000);
     }
 
-    function test_release_maxFee() public {
+    function test_decide_maxFee() public {
         _setFee(2000, feeRecipient);
-        _openAmount(ID, AMOUNT);
-        vm.expectEmit(address(escrow));
-        emit ReviewReleased(ID, curator, 4_000_000, 1_000_000);
-        _release(ID);
-        assertEq(usdc.balanceOf(curator), 4_000_000);
-        assertEq(usdc.balanceOf(feeRecipient), 1_000_000);
+        for (uint256 i; i < 2; ++i) {
+            bytes32 id = keccak256(abi.encode("max-fee", i));
+            bool accepted = i == 0;
+            _openAmount(id, AMOUNT);
+            vm.expectEmit(address(escrow));
+            emit ReviewDecided(id, curator, accepted, FEEDBACK, 4_000_000, 1_000_000);
+            _decide(id, accepted);
+        }
+        assertEq(usdc.balanceOf(curator), 8_000_000);
+        assertEq(usdc.balanceOf(feeRecipient), 2_000_000);
     }
 
     /// @dev Tiny amounts round the fee DOWN, so the curator keeps the dust.
-    function test_release_oddAmountsRoundInCuratorsFavour() public {
+    function test_decide_oddAmountsRoundInCuratorsFavour() public {
         uint96[6] memory amounts = [uint96(1), 3, 9, 10, 19, 4_999_999];
         uint96[6] memory feesAt10 = [uint96(0), 0, 0, 1, 1, 499_999];
         uint96[6] memory feesAt20 = [uint96(0), 0, 1, 2, 3, 999_999];
@@ -613,7 +756,7 @@ contract PitchEscrowTest is Test {
             _openAmount(a, amounts[i]);
             uint256 c0 = usdc.balanceOf(curator);
             uint256 f0 = usdc.balanceOf(feeRecipient);
-            _release(a);
+            _decide(a, i % 2 == 0);
             assertEq(usdc.balanceOf(feeRecipient) - f0, feesAt10[i], "fee @1000");
             assertEq(usdc.balanceOf(curator) - c0, amounts[i] - feesAt10[i], "curator @1000");
         }
@@ -623,7 +766,7 @@ contract PitchEscrowTest is Test {
             _openAmount(a, amounts[i]);
             uint256 c0 = usdc.balanceOf(curator);
             uint256 f0 = usdc.balanceOf(feeRecipient);
-            _release(a);
+            _decide(a, i % 2 == 1);
             assertEq(usdc.balanceOf(feeRecipient) - f0, feesAt20[i], "fee @2000");
             assertEq(usdc.balanceOf(curator) - c0, amounts[i] - feesAt20[i], "curator @2000");
         }
@@ -631,11 +774,11 @@ contract PitchEscrowTest is Test {
         assertEq(escrow.totalHeld(), 0);
     }
 
-    function test_release_maxUint96AmountDoesNotOverflow() public {
+    function test_decide_maxUint96AmountDoesNotOverflow() public {
         _setFee(2000, feeRecipient);
         uint96 amount = type(uint96).max;
         _openAmount(ID, amount);
-        _release(ID);
+        _decide(ID, false);
         uint256 fee = (uint256(amount) * 2000) / 10_000;
         assertEq(usdc.balanceOf(feeRecipient), fee);
         assertEq(usdc.balanceOf(curator), uint256(amount) - fee);
@@ -648,7 +791,7 @@ contract PitchEscrowTest is Test {
         _setFee(2000, feeRecipient);
         assertEq(escrow.getReview(ID).feeBps, FEE_BPS);
 
-        _release(ID);
+        _decide(ID, true);
         assertEq(usdc.balanceOf(curator), CURATOR_NET);
         assertEq(usdc.balanceOf(feeRecipient), FEE);
     }
@@ -656,7 +799,7 @@ contract PitchEscrowTest is Test {
     function test_feeSnapshot_lowerAfterOpenDoesNotChangePayout() public {
         _openDefault(); // snapshotted at 1000
         _setFee(0, feeRecipient);
-        _release(ID);
+        _decide(ID, false);
         assertEq(usdc.balanceOf(curator), CURATOR_NET);
         assertEq(usdc.balanceOf(feeRecipient), FEE);
     }
@@ -669,23 +812,23 @@ contract PitchEscrowTest is Test {
         assertEq(escrow.getReview(ID).feeBps, 1000);
         assertEq(escrow.getReview(id2).feeBps, 2000);
 
-        _release(ID);
-        _release(id2);
+        _decide(ID, true);
+        _decide(id2, false);
         assertEq(usdc.balanceOf(feeRecipient), FEE + 1_000_000);
         assertEq(usdc.balanceOf(curator), CURATOR_NET + 4_000_000);
     }
 
-    /// @dev Recipient is read at release time (rate is not): fee goes to whoever is recipient then.
-    function test_feeRecipient_readAtRelease() public {
+    /// @dev Recipient is read at decide time (rate is not): fee goes to whoever is recipient then.
+    function test_feeRecipient_readAtDecide() public {
         _openDefault();
         address next = makeAddr("nextFeeRecipient");
         _setFee(2000, next);
-        _release(ID);
+        _decide(ID, false);
         assertEq(usdc.balanceOf(next), FEE); // still the 10% snapshot
         assertEq(usdc.balanceOf(feeRecipient), 0);
     }
 
-    /// @dev A USDC-blocklisted fee recipient blocks release until the owner rotates it; funds are never stranded.
+    /// @dev A USDC-blocklisted fee recipient blocks decide until the owner rotates it; funds are never stranded.
     function test_feeRecipient_blockedCanBeRotated() public {
         BlocklistUSDC bl = new BlocklistUSDC();
         PitchEscrow e = new PitchEscrow(IERC20(address(bl)), owner, operator, FEE_BPS, feeRecipient);
@@ -696,34 +839,57 @@ contract PitchEscrowTest is Test {
         bl.setBlocked(feeRecipient, true);
         vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(BlocklistUSDC.Blocked.selector, feeRecipient));
-        e.release(ID);
+        e.decide(ID, true, FEEDBACK);
         assertEq(uint8(e.getReview(ID).status), uint8(PitchEscrow.Status.Pending));
+        assertFalse(e.getReview(ID).accepted);
         assertEq(e.totalHeld(), AMOUNT);
 
         address next = makeAddr("nextFeeRecipient");
         vm.prank(owner);
         e.setFee(FEE_BPS, next);
         vm.prank(operator);
-        e.release(ID);
+        e.decide(ID, true, FEEDBACK);
         assertEq(bl.balanceOf(next), FEE);
         assertEq(bl.balanceOf(curator), CURATOR_NET);
     }
 
+    /// @dev A blocklisted curator blocks decide; the review can still be cancelled (artist refunded) or expire.
+    function test_curatorBlocked_reviewCanStillBeCancelled() public {
+        BlocklistUSDC bl = new BlocklistUSDC();
+        PitchEscrow e = new PitchEscrow(IERC20(address(bl)), owner, operator, FEE_BPS, feeRecipient);
+        bl.mint(address(e), AMOUNT);
+        vm.prank(operator);
+        e.open(ID, artist, curator, AMOUNT, deadline);
+
+        bl.setBlocked(curator, true);
+        vm.prank(operator);
+        vm.expectRevert(abi.encodeWithSelector(BlocklistUSDC.Blocked.selector, curator));
+        e.decide(ID, false, FEEDBACK);
+
+        vm.prank(operator);
+        e.cancel(ID);
+        assertEq(bl.balanceOf(artist), AMOUNT);
+        assertEq(bl.balanceOf(feeRecipient), 0);
+        assertEq(e.totalHeld(), 0);
+    }
+
     // ---------------------------------------------------------------- fee: no fee on refunds
 
-    function test_reject_byCuratorPaysNoFee() public {
+    function test_cancel_byCuratorPaysNoFee() public {
         _openDefault();
+        vm.expectCall(address(usdc), abi.encodeCall(IERC20.transfer, (feeRecipient, 0)), 0);
         vm.prank(curator);
-        escrow.reject(ID);
+        escrow.cancel(ID);
         assertEq(usdc.balanceOf(artist), AMOUNT);
         assertEq(usdc.balanceOf(feeRecipient), 0);
         assertEq(usdc.balanceOf(curator), 0);
     }
 
-    function test_reject_byOperatorPaysNoFee() public {
+    function test_cancel_byOperatorPaysNoFee() public {
+        _setFee(2000, feeRecipient);
         _openDefault();
         vm.prank(operator);
-        escrow.reject(ID);
+        escrow.cancel(ID);
         assertEq(usdc.balanceOf(artist), AMOUNT);
         assertEq(usdc.balanceOf(feeRecipient), 0);
     }
@@ -801,46 +967,66 @@ contract PitchEscrowTest is Test {
 
     // ---------------------------------------------------------------- reentrancy
 
-    function test_reentrancy_blockedDuringRefund() public {
-        ReentrantToken evil = new ReentrantToken();
-        PitchEscrow e = new PitchEscrow(IERC20(address(evil)), owner, operator, FEE_BPS, feeRecipient);
+    function _evilEscrowWithTwoReviews() internal returns (ReentrantToken evil, PitchEscrow e) {
+        evil = new ReentrantToken();
+        e = new PitchEscrow(IERC20(address(evil)), owner, operator, FEE_BPS, feeRecipient);
         evil.mint(address(e), uint256(AMOUNT) * 2);
         vm.startPrank(operator);
         e.open(keccak256("a"), artist, curator, AMOUNT, deadline);
         e.open(keccak256("b"), artist, curator, AMOUNT, deadline);
         vm.stopPrank();
-        vm.warp(uint256(deadline) + 1);
+    }
 
-        // During the transfer for "a", the token tries to refund "b" re-entrantly.
-        evil.arm(address(e), abi.encodeCall(PitchEscrow.refund, (keccak256("b"))));
-        e.refund(keccak256("a"));
-
+    function _assertReentryBlocked(ReentrantToken evil, PitchEscrow e) internal view {
         assertFalse(evil.reentered());
         assertEq(bytes4(evil.revertData()), ReentrancyGuard.ReentrancyGuardReentrantCall.selector);
         assertEq(uint8(e.getReview(keccak256("b")).status), uint8(PitchEscrow.Status.Pending));
         assertEq(e.totalHeld(), AMOUNT);
     }
 
-    function test_reentrancy_blockedDuringReleaseFeeTransfer() public {
-        ReentrantToken evil = new ReentrantToken();
-        PitchEscrow e = new PitchEscrow(IERC20(address(evil)), owner, operator, FEE_BPS, feeRecipient);
-        evil.mint(address(e), uint256(AMOUNT) * 2);
-        vm.startPrank(operator);
-        e.open(keccak256("a"), artist, curator, AMOUNT, deadline);
-        e.open(keccak256("b"), artist, curator, AMOUNT, deadline);
-        vm.stopPrank();
+    function test_reentrancy_blockedDuringRefund() public {
+        (ReentrantToken evil, PitchEscrow e) = _evilEscrowWithTwoReviews();
+        vm.warp(uint256(deadline) + 1);
 
-        // During the first (fee) transfer for "a", the token tries to reject "b" re-entrantly.
-        evil.arm(address(e), abi.encodeCall(PitchEscrow.reject, (keccak256("b"))));
+        // During the transfer for "a", the token tries to refund "b" re-entrantly.
+        evil.arm(address(e), abi.encodeCall(PitchEscrow.refund, (keccak256("b"))));
+        e.refund(keccak256("a"));
+        _assertReentryBlocked(evil, e);
+    }
+
+    function test_reentrancy_blockedDuringCancel() public {
+        (ReentrantToken evil, PitchEscrow e) = _evilEscrowWithTwoReviews();
+
+        // During the refund transfer for "a" (sent by the escrow), the token calls back as the escrow;
+        // the guard trips before any authorization check.
+        evil.arm(address(e), abi.encodeCall(PitchEscrow.cancel, (keccak256("b"))));
+        vm.prank(curator);
+        e.cancel(keccak256("a"));
+        _assertReentryBlocked(evil, e);
+        assertEq(evil.balanceOf(artist), AMOUNT);
+    }
+
+    function test_reentrancy_blockedDuringDecideFeeTransfer() public {
+        (ReentrantToken evil, PitchEscrow e) = _evilEscrowWithTwoReviews();
+
+        // During the first (fee) transfer for "a", the token tries to cancel "b" re-entrantly.
+        evil.arm(address(e), abi.encodeCall(PitchEscrow.cancel, (keccak256("b"))));
         vm.prank(operator);
-        e.release(keccak256("a"));
+        e.decide(keccak256("a"), false, FEEDBACK);
 
-        assertFalse(evil.reentered());
-        assertEq(bytes4(evil.revertData()), ReentrancyGuard.ReentrancyGuardReentrantCall.selector);
-        assertEq(uint8(e.getReview(keccak256("b")).status), uint8(PitchEscrow.Status.Pending));
+        _assertReentryBlocked(evil, e);
         assertEq(evil.balanceOf(feeRecipient), FEE);
         assertEq(evil.balanceOf(curator), CURATOR_NET);
-        assertEq(e.totalHeld(), AMOUNT);
+    }
+
+    function test_reentrancy_blockedDecideIntoDecide() public {
+        (ReentrantToken evil, PitchEscrow e) = _evilEscrowWithTwoReviews();
+
+        evil.arm(address(e), abi.encodeCall(PitchEscrow.decide, (keccak256("b"), true, FEEDBACK)));
+        vm.prank(operator);
+        e.decide(keccak256("a"), true, FEEDBACK);
+
+        _assertReentryBlocked(evil, e);
     }
 
     // ---------------------------------------------------------------- fuzz
@@ -877,9 +1063,9 @@ contract PitchEscrowTest is Test {
         escrow.open(ID, artist, curator, amount, deadline);
     }
 
-    /// @dev At any time t, exactly one of {release, refund} succeeds. Release splits amount into curator + fee;
-    ///      refund pays the artist the full amount and the fee recipient nothing.
-    function testFuzz_settlementAtTime(uint96 amount, uint256 window, uint256 t) public {
+    /// @dev At any time t, exactly one of {decide, refund} succeeds. Decide (accept or reject) splits amount into
+    ///      curator + fee; refund pays the artist the full amount and the fee recipient nothing.
+    function testFuzz_settlementAtTime(uint96 amount, uint256 window, uint256 t, bool accepted) public {
         amount = uint96(bound(amount, 1, type(uint96).max));
         window = bound(window, 1, 30 days);
         uint256 start = vm.getBlockTimestamp();
@@ -894,16 +1080,16 @@ contract PitchEscrowTest is Test {
         if (t <= dl) {
             vm.expectRevert(abi.encodeWithSelector(PitchEscrow.DeadlineNotPassed.selector, ID));
             escrow.refund(ID);
-            vm.prank(operator);
-            escrow.release(ID);
+            _decide(ID, accepted);
             uint256 fee = (uint256(amount) * FEE_BPS) / 10_000;
             assertEq(usdc.balanceOf(curator), amount - fee);
             assertEq(usdc.balanceOf(feeRecipient), fee);
             assertEq(usdc.balanceOf(artist), 0);
+            assertEq(escrow.getReview(ID).accepted, accepted);
         } else {
             vm.prank(operator);
             vm.expectRevert(abi.encodeWithSelector(PitchEscrow.DeadlinePassed.selector, ID));
-            escrow.release(ID);
+            escrow.decide(ID, accepted, FEEDBACK);
             escrow.refund(ID);
             assertEq(usdc.balanceOf(artist), amount);
             assertEq(usdc.balanceOf(curator), 0);
@@ -911,6 +1097,48 @@ contract PitchEscrowTest is Test {
         }
         assertEq(escrow.totalHeld(), 0);
         assertEq(usdc.balanceOf(address(escrow)), 0);
+    }
+
+    /// @dev Once settled by any path, no other path can settle again (no double payout).
+    function testFuzz_noDoubleSettlement(uint8 firstPath, uint8 secondPath, bool accepted) public {
+        _openDefault();
+        firstPath = uint8(bound(firstPath, 0, 2));
+        secondPath = uint8(bound(secondPath, 0, 2));
+        _settle(firstPath, accepted);
+        uint256 artistBal = usdc.balanceOf(artist);
+        uint256 curatorBal = usdc.balanceOf(curator);
+        uint256 feeBal = usdc.balanceOf(feeRecipient);
+
+        vm.warp(uint256(deadline) + 1); // make refund time-valid, so only NotPending can stop it
+        if (secondPath == 0) {
+            vm.warp(deadline); // decide time-valid
+            vm.prank(operator);
+            vm.expectRevert(abi.encodeWithSelector(PitchEscrow.NotPending.selector, ID));
+            escrow.decide(ID, !accepted, FEEDBACK);
+        } else if (secondPath == 1) {
+            vm.prank(curator);
+            vm.expectRevert(abi.encodeWithSelector(PitchEscrow.NotPending.selector, ID));
+            escrow.cancel(ID);
+        } else {
+            vm.expectRevert(abi.encodeWithSelector(PitchEscrow.NotPending.selector, ID));
+            escrow.refund(ID);
+        }
+        assertEq(usdc.balanceOf(artist), artistBal);
+        assertEq(usdc.balanceOf(curator), curatorBal);
+        assertEq(usdc.balanceOf(feeRecipient), feeBal);
+        assertEq(artistBal + curatorBal + feeBal, AMOUNT);
+    }
+
+    function _settle(uint8 path, bool accepted) internal {
+        if (path == 0) {
+            _decide(ID, accepted);
+        } else if (path == 1) {
+            vm.prank(curator);
+            escrow.cancel(ID);
+        } else {
+            vm.warp(uint256(deadline) + 1);
+            escrow.refund(ID);
+        }
     }
 
     function testFuzz_sweepNeverTouchesHeld(uint96 held, uint256 stray) public {
@@ -940,23 +1168,48 @@ contract PitchEscrowTest is Test {
         escrow.open(ID, artist, curator, AMOUNT, deadline);
     }
 
-    function testFuzz_onlyCuratorOrOperatorCanReject(address caller) public {
+    function testFuzz_onlyOperatorCanDecide(address caller, bool accepted, bytes32 feedbackHash) public {
+        vm.assume(caller != operator);
+        _openDefault();
+        vm.prank(caller);
+        vm.expectRevert(PitchEscrow.NotOperator.selector);
+        escrow.decide(ID, accepted, feedbackHash);
+    }
+
+    function testFuzz_onlyCuratorOrOperatorCanCancel(address caller) public {
         vm.assume(caller != operator && caller != curator);
         _openDefault();
         vm.prank(caller);
         vm.expectRevert(PitchEscrow.NotCuratorOrOperator.selector);
-        escrow.reject(ID);
+        escrow.cancel(ID);
+    }
+
+    /// @dev Any non-zero feedback hash is accepted and emitted verbatim; zero is always refused.
+    function testFuzz_decide_feedbackHash(bytes32 feedbackHash, bool accepted) public {
+        _openDefault();
+        vm.prank(operator);
+        if (feedbackHash == bytes32(0)) {
+            vm.expectRevert(abi.encodeWithSelector(PitchEscrow.EmptyFeedback.selector, ID));
+            escrow.decide(ID, accepted, feedbackHash);
+            assertEq(uint8(_status(ID)), uint8(PitchEscrow.Status.Pending));
+        } else {
+            vm.expectEmit(address(escrow));
+            emit ReviewDecided(ID, curator, accepted, feedbackHash, CURATOR_NET, FEE);
+            escrow.decide(ID, accepted, feedbackHash);
+            assertEq(uint8(_status(ID)), uint8(PitchEscrow.Status.Decided));
+        }
     }
 
     // ---------------------------------------------------------------- fuzz: fee
 
-    /// @dev Over the whole accepted domain: fee rounds down, curator + fee == amount, escrow ends empty.
-    function testFuzz_release_feeMath(uint96 amount, uint256 bps) public {
+    /// @dev Over the whole accepted domain, for both outcomes: fee rounds down, curator + fee == amount,
+    ///      escrow ends empty, artist gets nothing.
+    function testFuzz_decide_feeMath(uint96 amount, uint256 bps, bool accepted) public {
         amount = uint96(bound(amount, 1, type(uint96).max));
         uint16 b = uint16(bound(bps, 0, 2000));
         _setFee(b, feeRecipient);
         _openAmount(ID, amount);
-        _release(ID);
+        _decide(ID, accepted);
 
         uint256 fee = usdc.balanceOf(feeRecipient);
         uint256 net = usdc.balanceOf(curator);
@@ -966,12 +1219,30 @@ contract PitchEscrowTest is Test {
         assertLe(fee * 10_000, uint256(amount) * b);
         assertGt((fee + 1) * 10_000, uint256(amount) * b);
         assertLe(fee, uint256(amount) / 5, "never above 20%");
+        assertEq(usdc.balanceOf(artist), 0);
         assertEq(usdc.balanceOf(address(escrow)), 0);
         assertEq(escrow.totalHeld(), 0);
     }
 
-    /// @dev setFee between open and release never changes that review's payout.
-    function testFuzz_feeSnapshot(uint96 amount, uint256 bpsAtOpen, uint256 bpsLater) public {
+    /// @dev Accept and reject pay out identically for the same amount and fee.
+    function testFuzz_decide_outcomeDoesNotChangePayout(uint96 amount, uint256 bps) public {
+        amount = uint96(bound(amount, 1, type(uint96).max / 2));
+        _setFee(uint16(bound(bps, 0, 2000)), feeRecipient);
+        bytes32 a = keccak256("accept");
+        bytes32 r = keccak256("reject");
+        _openAmount(a, amount);
+        _openAmount(r, amount);
+
+        _decide(a, true);
+        uint256 curatorAfterAccept = usdc.balanceOf(curator);
+        uint256 feeAfterAccept = usdc.balanceOf(feeRecipient);
+        _decide(r, false);
+        assertEq(usdc.balanceOf(curator) - curatorAfterAccept, curatorAfterAccept);
+        assertEq(usdc.balanceOf(feeRecipient) - feeAfterAccept, feeAfterAccept);
+    }
+
+    /// @dev setFee between open and decide never changes that review's payout.
+    function testFuzz_feeSnapshot(uint96 amount, uint256 bpsAtOpen, uint256 bpsLater, bool accepted) public {
         amount = uint96(bound(amount, 1, type(uint96).max));
         uint16 b0 = uint16(bound(bpsAtOpen, 0, 2000));
         uint16 b1 = uint16(bound(bpsLater, 0, 2000));
@@ -979,7 +1250,7 @@ contract PitchEscrowTest is Test {
         _openAmount(ID, amount);
         _setFee(b1, feeRecipient);
         assertEq(escrow.getReview(ID).feeBps, b0);
-        _release(ID);
+        _decide(ID, accepted);
 
         uint256 expectedFee = (uint256(amount) * b0) / 10_000;
         assertEq(usdc.balanceOf(feeRecipient), expectedFee);
@@ -1005,15 +1276,15 @@ contract PitchEscrowTest is Test {
         escrow.setFee(0, feeRecipient);
     }
 
-    /// @dev Reject (any time) and refund (after deadline) always return 100% to the artist, 0 to the fee recipient.
-    function testFuzz_refundsNeverPayFee(uint96 amount, uint256 bps, bool viaReject, uint256 t) public {
+    /// @dev Cancel (any time) and refund (after deadline) always return 100% to the artist, 0 to the fee recipient.
+    function testFuzz_refundsNeverPayFee(uint96 amount, uint256 bps, bool viaCancel, bool byCurator, uint256 t) public {
         amount = uint96(bound(amount, 1, type(uint96).max));
         _setFee(uint16(bound(bps, 0, 2000)), feeRecipient);
         _openAmount(ID, amount);
-        if (viaReject) {
+        if (viaCancel) {
             vm.warp(bound(t, block.timestamp, uint256(deadline) + 365 days));
-            vm.prank(curator);
-            escrow.reject(ID);
+            vm.prank(byCurator ? curator : operator);
+            escrow.cancel(ID);
         } else {
             vm.warp(bound(t, uint256(deadline) + 1, uint256(deadline) + 365 days));
             escrow.refund(ID);

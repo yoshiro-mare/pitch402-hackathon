@@ -64,5 +64,39 @@ check('refund count is rejections plus expiries', t.money.refunds === 5)
 check('released + refunded + held = reviewed', 7 + 5 + 3 === Number(t.money.reviewed))
 check('an empty record is new with zero counts', computeTrust([]).label === 'new' && computeTrust([]).counts.reviews === 0)
 
+// --- v3: paid for a decision, either way ---------------------------------------
+const DAY = 86_400_000
+const now = Date.now()
+function v3(status: Receipt['status'], extra: Record<string, unknown> = {}): Receipt {
+  return { ...sub(status, 4), artistRating: null, placement: { status: 'none', placedAt: null }, removedEarlyAt: null, termCheckedAt: null, termPresent: null, ...extra } as unknown as Receipt
+}
+const placedAt = new Date(now - 20 * DAY).toISOString()
+const checkedAt = new Date(now - 1 * DAY).toISOString()
+const keptRow = (present: boolean, removedDaysAfter: number | null = null) =>
+  v3('accepted', {
+    placement: { status: 'placed', placedAt },
+    termCheckedAt: removedDaysAfter === null ? checkedAt : new Date(Date.parse(placedAt) + removedDaysAfter * DAY).toISOString(),
+    termPresent: present,
+    removedEarlyAt: removedDaysAfter === null ? null : new Date(Date.parse(placedAt) + removedDaysAfter * DAY).toISOString(),
+  })
+const v3rows = [
+  keptRow(true), keptRow(true), keptRow(true), keptRow(true), keptRow(false, 2),
+  v3('accepted', { placement: { status: 'placed', placedAt: new Date(now - 2 * DAY).toISOString() }, termCheckedAt: checkedAt, termPresent: true }),
+  ...[1, 2, 3, 4].map(() => v3('declined')),
+  v3('cancelled'),
+  v3('expired'),
+].map((r, i) => ({ ...r, artistRating: i < 5 ? [5, 4, 4, 3, 4][i] : null }) as Receipt)
+const v = computeTrust(v3rows)
+check('v3: accepted + declined are decisions (6 + 4 = 10)', v.counts.decided === 10 && v.counts.accepted === 6 && v.counts.rejected === 4, v.counts)
+check('v3: a declined review pays the curator, like an accepted one', v.money.paid_to_curator === '10', v.money)
+check('v3: cancelled and expired reviews refund in full', v.money.refunded === '2' && v.counts.cancelled_by_curator === 1, v.money)
+check('v3: a cancel is not counted as a decision or an expiry', v.counts.expired_without_decision === 1)
+check('v3: feedback average appears at 5 ratings (5,4,4,3,4 → 4)', v.feedback.rated === 5 && v.feedback.average_usefulness === 4, v.feedback)
+check('v3: kept share over finished watches (4 kept, 1 removed → 0.8)', v.kept.kept === 4 && v.kept.removed_within_days === 1 && v.kept.kept_share === 0.8, v.kept)
+check('v3: a track added 2 days ago is still being watched', v.kept.still_watching === 1, v.kept)
+const few = computeTrust(v3rows.slice(0, 3))
+check('v3: under 5 ratings, no feedback average', few.feedback.average_usefulness === null && few.feedback.rated === 3, few.feedback)
+check('v3: under 5 finished watches, no kept share', few.kept.kept_share === null, few.kept)
+
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) failed.`}`)
 process.exit(failures === 0 ? 0 : 1)

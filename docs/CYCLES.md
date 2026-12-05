@@ -1,34 +1,73 @@
-# Cycles, terms, rollover and the waitlist
+# Cycles, review slots, rollover and the waitlist
 
 Written for: judges, reviewers and developers integrating with Pitch402.
 
-Step 4 makes the product rules about time real. Before this step, a cycle was only a number, and the
-`cycle`, `3m` and `1y` terms changed only the price. Now each term has a length, 3m and 1y placements
-carry into the cycles that follow, Pitch402 checks that curators keep tracks up for the term the artist
-paid for, and a full playlist opens a waitlist for its next cycle.
+> **v3 (2026-12-05): review slots, not paid terms.** Artists now pay for a review, not for time on a
+> playlist ([REVIEWS.md](REVIEWS.md)). A cycle's 100 spots are **review slots**: the most reviews a
+> curator is asked for in 30 days. Only `cycle` is sold; `3m` and `1y` answer `400 term_not_offered`.
+> Only a review still waiting for a decision carries into the next cycle. Accepted and declined reviews
+> hold their slot for the cycle they were bought in, then free it. The daily check now watches accepted
+> tracks for the **kept check** (was the track still there 7 days later?) and moves no money.
+>
+> The sections on terms and term enforcement below describe v2 placements, which keep those rules until
+> their terms end.
 
-## The four decisions
+## The decisions
 
-The project owner made these before any code was written.
+Step 4 (2026-12-03), still in force:
 
 | Question | Decision | Why |
 |---|---|---|
-| When does a cycle end? | **A fixed 30 days from when it opens.** Buys close early if all 100 spots are taken, but placements run to the end date. | Terms become predictable and match the prices: 3m = 3 cycles, 1y = 12 cycles. |
-| When is a 3m or 1y curator paid? | **Everything at verification, as before.** | No contract change and no redeploy. PitchEscrow stays as audited and tested in steps 1–3. |
-| What if a curator removes a track early? | **A daily re-check and a public flag.** No money moves. | The escrow is already released, so a refund would need new money paths. A public record on the submission is honest. (Step 5 chose not to aggregate it into curator stats; see [TRUST.md](TRUST.md).) |
-| How does the waitlist work? | **Free to join, pay when the cycle opens.** Waitlisted wallets get the first 24 hours. | No money sits idle in escrow for a place in line, so there are no new refund paths. |
+| When does a cycle end? | **A fixed 30 days from when it opens.** Buys close early if all 100 slots are taken. | Predictable for curators and artists. |
+| How does the waitlist work? | **Free to join, pay when the cycle opens.** Waitlisted wallets get the first 24 hours. | No money sits idle in escrow for a place in line. |
+
+Step 4 decisions replaced by v3: 3m/1y terms (no longer sold), "pay the curator at verification" (now
+paid at decision), and "flag early removal" (now the kept check, which feeds the curator's record).
 
 ## Cycles
 
 - A playlist's current cycle opened at `cycle_info.started_at` and ends at `cycle_info.ends_at`, exactly
   30 days later. The next cycle starts the moment the last one ends.
-- Nothing has to be scheduled for a cycle to end on time. "Which cycle is it?" depends only on the
-  clock, so every read of a playlist first moves it to its current cycle. The daily cron reads every
-  playlist, so idle playlists move too. A playlist nobody read for months jumps straight to its
-  current cycle, and its start time stays on the 30-day grid.
-- Existing playlists began their cycle when migration 004 ran.
+- Nothing has to be scheduled for a cycle to end on time. Every read of a playlist first moves it to its
+  current cycle, and the daily cron reads every playlist. A playlist nobody read for months jumps
+  straight to its current cycle, and its start time stays on the 30-day grid.
+- `cycle_info.review_slots` says how many slots the cycle has and how many are left.
 
-## Terms
+## Rollover
+
+When a cycle ends:
+
+| Submission | What happens |
+|---|---|
+| `pending_review` | Rolls over with its slot number, so a review that straddles the end is not lost |
+| `accepted`, `declined` (v3) | Stays in the old cycle; its slot is free in the new one. The status never changes |
+| `cancelled`, `expired`, `rejected` | Stays in the old cycle; it held no slot |
+| v2 `placed`, term covers the new cycle | Rolls over, keeping its spot number |
+| v2 `placed`, term ended | Becomes `completed`; the spot is free |
+
+Each submission records two cycles. `cycle` is the cycle it was bought in and never changes.
+`holds_cycle` is the cycle it holds a slot in now. The one-buyer-per-slot rule is a unique index on
+`(playlist_id, holds_cycle, spot)` over the statuses that hold a slot, enforced by the database.
+
+**Race safety.** In Postgres, moving a cycle is one function, `pitch402_advance_cycle` (redefined in
+migration 005 so only `pending_review` carries). It locks the playlist row, rolls submissions over or
+completes them, then moves the cycle. An insert trigger refuses any sale into a cycle that has already
+ended (SQLSTATE `P0402`), so a purchase in flight across a cycle boundary answers `409 cycle_changed`
+before x402 settles. Nobody is charged.
+
+## The kept check (v3)
+
+- Once a day, the cron reads each connected curator playlist **once** and checks every accepted track
+  added in the last 30 days (`KEEP_WATCH_DAYS`), plus any live v2 placement.
+- Each check records `term_status.last_checked_at` and `on_playlist_at_last_check`. The first time a
+  track is missing, `removed_at` is set and never cleared.
+- `term_status.status` is `not_added`, `watching`, `kept` or `removed`; see
+  [REVIEWS.md](REVIEWS.md#the-kept-check). The curator's kept share is in [TRUST.md](TRUST.md).
+- Pitch402 never removes a v3 accepted track. How long it stays is the curator's choice.
+- Anyone can run a check of one submission with `POST /api/v1/submissions/{id}/verify`.
+- Tracks on a playlist whose Spotify connection is gone cannot be read; they are skipped, not flagged.
+
+## v2 terms (history)
 
 | Term | Price | Cycles | Days |
 |---|---|---|---|
@@ -45,29 +84,7 @@ The project owner made these before any code was written.
   already gone, or if another live submission on the same playlist placed the same track.
 - Prices are never touched. A 1y placement pays once and holds its spot for 12 cycles.
 
-## Rollover
-
-When a cycle ends:
-
-| Submission | What happens |
-|---|---|
-| `placed`, and its term covers the new cycle (3m, 1y) | Rolls over, **keeping its spot number** |
-| `placed`, and its term has ended | Becomes `completed`; the spot is free |
-| `pending_review` or `accepted` (review still running) | Rolls over with its spot number, so a review that straddles the end is not lost |
-| `rejected`, `expired` | Stays in the old cycle; it held no spot |
-
-Each submission now records two cycles. `cycle` is the cycle it was bought in; it never changes and
-is what the receipt shows. `holds_cycle` is the cycle it holds a spot in now. The one-buyer-per-spot
-rule is a unique index on `(playlist_id, holds_cycle, spot)`, so a rolled-over 1y placement blocks its
-spot number in every cycle it covers, enforced by the database.
-
-**Race safety.** In Postgres, moving a cycle is one function, `pitch402_advance_cycle`. It locks the
-playlist row, rolls submissions over or completes them, then moves the cycle. Two servers advancing the
-same playlist do the work once. An insert trigger refuses any sale into a cycle that has already ended
-(SQLSTATE `P0402`), so a purchase in flight across a cycle boundary answers `409 cycle_changed` before
-x402 settles. Nobody is charged.
-
-## Term enforcement
+## v2 term enforcement (history)
 
 - Once a day, the cron reads each connected curator playlist **once** and checks every live placement
   on it.
@@ -86,9 +103,9 @@ x402 settles. Nobody is charged.
 
 ## The waitlist
 
-- When every spot in the current cycle is taken, buying answers `409 cycle_full` and points at the
+- When every review slot in the current cycle is taken, buying answers `409 cycle_full` and points at the
   waitlist. Quoting `?next=1` does the same.
-- `POST /api/v1/playlists/{id}/waitlist` with `{ "wallet", "track_uri", "term"?, "contact"? }` joins the
+- `POST /api/v1/playlists/{id}/waitlist` with `{ "wallet", "track_uri", "contact"? }` joins the
   next cycle's list. It is **free**. There is one entry per wallet per cycle, and joining twice
   returns the first entry. A list holds at most 500 entries.
 - `GET /api/v1/playlists/{id}/waitlist?wallet=0x…` shows that wallet's place in line, and once the
@@ -98,15 +115,14 @@ x402 settles. Nobody is charged.
   - During the window, a buy is accepted only if the x402 payment is signed by a waitlisted wallet
     that has not bought yet. Anyone else gets `409 waitlist_priority`. The check runs after the
     payment is verified and before it settles, so a refused payer is not charged.
-  - Each waitlisted wallet may buy one spot with its priority. It can pick any free spot; a place in
-    line is not a reservation of a particular spot number.
+  - Each waitlisted wallet may buy one review with its priority, in any free slot.
   - If a priority purchase fails to settle, the entry goes back to `waiting`.
   - The window closes early once everyone on the list has bought. With an empty list there is no
     window.
-- Rolled-over 3m/1y placements keep their spots, so the free spots in a new cycle are 100 minus
-  those.
+- Reviews still pending when the cycle ended keep their slots, so the free slots in a new cycle are
+  100 minus those.
 
-## API changes at a glance
+## API changes at a glance (step 4)
 
 | Where | New |
 |---|---|
@@ -123,17 +139,18 @@ x402 settles. Nobody is charged.
 
 ## Configuration
 
-`config/pitch402.config.ts`: `CYCLE_DAYS` (30), `TERM_CYCLES` (1/3/12), `WAITLIST_PRIORITY_HOURS`
-(24), `WAITLIST_MAX` (500).
+`config/pitch402.config.ts`: `CYCLE_DAYS` (30), `SPOTS_PER_CYCLE` (100), `KEEP_WATCH_DAYS` (30),
+`KEPT_AFTER_DAYS` (7), `WAITLIST_PRIORITY_HOURS` (24), `WAITLIST_MAX` (500). `TERM_CYCLES` is kept for
+v2 rows.
 
 For testing only: `PITCH402_CYCLE_MINUTES` and `PITCH402_WAITLIST_PRIORITY_MINUTES` shorten a cycle and
 the priority window. Leave them unset in any real deployment.
 
 ## Limits we are honest about
 
-- **Early removal is not refunded.** The payout decision releases everything at verification. A
-  partial refund would need funds held back per cycle, which means a contract change.
-- **The term check is daily.** Vercel's Hobby plan runs cron once a day. A track taken down and put
+- **Removal is not refunded.** The artist paid for a review, which was delivered. Removal shows in the
+  curator's kept share instead.
+- **The check is daily.** Vercel's Hobby plan runs cron once a day. A track taken down and put
   back within a day can go unnoticed. Anyone can run a check sooner with verify, or by calling the
   cron route.
 - **Waitlist sign-up does not prove the wallet.** Anyone can add any address, but only a payment

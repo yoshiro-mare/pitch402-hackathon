@@ -2,6 +2,85 @@
 
 Written for: judges and reviewers of the Pitch402 submission.
 
+## v3: the artist pays for a review, and the curator is paid for deciding
+
+Until now a payment bought an outcome. v1 sold numbered playlist spots outright. v2 held the money in
+escrow and paid the curator only when they accepted **and** the track was verified on their playlist.
+Both are pay-for-placement, which Spotify's rules forbid and SubmitHub calls payola. v2 also made a "no"
+cost the curator their fee, a quiet reason to say yes.
+
+v3 changes what is sold. The artist (or their agent) pays a curator a flat price for a **review**.
+Within 72 hours the curator accepts, and the track is added to their own Spotify playlist automatically,
+or declines with real feedback. **They are paid the same either way.** Silence, or a curator passing,
+refunds the artist in full.
+
+### Decisions (2026-12-05, by the project owner)
+
+| Question | Options considered | Decision |
+|---|---|---|
+| Scope | Spotify plus other platforms (newsletters, X) / Spotify only | **Spotify only.** Prove one market before widening |
+| Who gets paid for what | Curator paid on accept only (v2) / paid for any decision | **Paid for any valid decision.** The model SubmitHub and Groover run, and the one Spotify allows |
+| Contract | Reuse v2 (`release` on accept, `reject` refunds) / new v3 | **New v3 with `decide(id, accepted, feedbackHash)`.** v2 cannot pay a curator for a no |
+| Price | Keep tiers × term multipliers / one flat price per curator | **Flat price per curator**, default 2 USDC. A review is worth the same whatever slot number it gets |
+| What a decision must carry | Free text / structured feedback | **Structured:** a decline needs 20+ words and a 1–5 fit rating; an accept needs a 3+ word note. Artists rate the feedback 1–5 |
+| Platform fee | 10% / lower | **Keep 10%**, fixed onchain per review |
+
+### Benchmark: what we took from SubmitHub and Groover, and where we go further
+
+Full table and sources in [docs/REVIEWS.md](docs/REVIEWS.md).
+
+| From them | Why |
+|---|---|
+| Pay for the decision, not the outcome | Removes the incentive to say yes, and keeps the product inside Spotify's rules |
+| About 20 words required on a decline (SubmitHub) | A "no" with reasons is what artists are actually paying for |
+| A 72-hour deadline with a refund (SubmitHub) | Faster than Groover's 7 days |
+
+| Where Pitch402 goes further | How |
+|---|---|
+| Refunds in USDC, not platform credits, and they need no platform | `refund(id)` is permissionless after the deadline |
+| Feedback that provably was not edited after payment | `keccak256` of the decision text is in the `ReviewDecided` payout event |
+| Curator payouts a curator can check | 90% to the curator, fixed onchain per review. Groover's split is about 50%; SubmitHub does not publish one |
+| Ratings that cannot be faked | Only the paying wallet can rate, once, with a signature |
+| Do curators keep what they accept? | A daily check records whether an accepted track was still on the playlist 7 days later |
+| Agent-native | x402 payment, JSON API with next actions, `llms.txt`, `skill.md`, an autonomous buyer |
+
+### What changed and why
+
+| Change | Why |
+|---|---|
+| **PitchEscrow v3** (`contracts/`): `decide(id, accepted, feedbackHash)` pays the curator minus the fee for either outcome; `cancel(id)` lets the curator or operator refund in full; `refund(id)` is unchanged. `decide` refuses an empty hash and any call after the deadline. `ReviewDecided(id, curator, accepted, feedbackHash, curatorAmount, fee)`. 102 Foundry tests, including invariants | v2 had no way to pay a curator for a no. The hash pins the feedback text the artist reads. `cancel` gives a curator an honest way to pass that costs the artist nothing |
+| **One flat review price per playlist** (`review_price`, default 2 USDC). Tiers and term multipliers removed; `?tier=` answers `400 tiers_removed`, `3m`/`1y` answer `400 term_not_offered` | Position pricing only made sense when position was the product. A review takes the same work whatever its slot |
+| **Spots became review slots.** Still 100 per 30-day cycle; the number is an id, not a playlist position. Only a pending review carries into the next cycle; decided reviews free their slot when the cycle ends | Slots cap how many reviews a curator is asked for. Paid terms no longer exist, so nothing else needs to carry |
+| **Decision rules enforced before money moves** (`lib/feedback.ts`, `FEEDBACK_RULES`): decline 20+ words and a fit rating, accept 3+ words, 2,000 characters max | A curator is never paid for an empty "no" |
+| **Onchain first, database second**: `decide` confirms before the status changes | The API never shows a curator as paid when they were not |
+| **Accepted tracks are appended** to the end of the curator's playlist. A failed Spotify write leaves the curator paid and offers a free retry: accept again | The decision was made and is paid; the write is a separate step that can be retried |
+| **New statuses** `declined` and `cancelled`. v2 `placed`, `rejected`, `completed` and v1 `legacy` stay as history | v2 `rejected` meant refunded; a v3 decline is paid. Separate names keep old records true |
+| **Artist rating**: `POST /submissions/:id/rate { usefulness, signature }`, a `personal_sign` by the paying wallet (ERC-1271/6492 supported) | The curator's record should say whether their feedback is worth paying for, and only the payer should say so |
+| **Kept check**: the daily cron watches accepted tracks for 30 days; `term_status` reads `watching`, `kept` or `removed` (gone before 7 days). Pitch402 never removes a v3 track | Paying for a decision removes the incentive to accept, but an artist still wants to know whether a curator's yes lasts |
+| **Curator record** adds feedback usefulness (after 5 ratings), kept share (after 5 results) and cancellations; `money.paid_to_curator` counts declines | Once a curator is paid either way, these are what show whether they are worth paying |
+| **Genres** (up to 5) and **AI policy** per playlist (`open`, `disclosed`, `no_generated`, `no_ai`); buys send `ai_usage`, and a mismatch is refused before payment. Filters `?genre=`, `?ai_usage=` | Fit is the main reason reviews fail. AI-made music is a real and growing share of submissions, and curators deserve a stated rule rather than a surprise |
+| **Vetting** shown as facts: ownership proven (Spotify connect refuses playlists the account does not own), followers against a 100 minimum (`PITCH402_MIN_FOLLOWERS`). A label, not a block; `?vetted=1` filters | Follower count is the one audience number Spotify exposes. A small playlist can still be worth a review; the artist decides |
+| **Migration 005** (`supabase/migrations/005_pay_for_decision.sql`): new statuses, feedback, rating, AI usage, review price, genres, AI policy, rebuilt slot index and `pitch402_advance_cycle` | The database enforces the new slot and rollover rules, as before |
+| **Agent docs**: `llms.txt`, `skill.md` and `agent.json` (3.0.0) rewritten for the review model | Agents read these, not the README |
+| **Docs**: new [REVIEWS.md](docs/REVIEWS.md); ESCROW, TRUST, CYCLES, CURATORS, TECH and the README rewritten; CLAUDE.md product rules updated | The old README still said "buying a spot places the track", "no contract" and "no database"; TECH.md described v1 |
+| **UI**: the landing explains pay-for-review (one flat price, paid for a decision, silence refunds) and shows the live playlist's genres, AI policy, vetting and curator record; the console drops the tier and term pickers and adds an AI-use select that warns before a payment the playlist would refuse; the receipt shows the decision, feedback, fit rating, the hash with how to check it, the kept status, and lets the paying wallet rate the feedback; `/curator` has accept-with-note, decline-with-feedback (live word count, fit rating) and pass, a free retry for failed Spotify writes, and price, genre and AI-policy settings; `/agents` is rewritten for the new flow | Every screen sold position-priced spots. Copy that said "the curator is paid only on placement" is gone |
+| **Autonomous buyer** (`agent/buy-spot.ts`): quotes `?next=1`, sends `ai_usage` (`--ai-usage` or `PITCH402_AI_USAGE`, default `none`), explains the review outcomes and how to rate | Tiers and terms no longer exist |
+| **Tests**: `test:feedback` (new, 19 checks: decision rules, the hash, the signed rating), v3 cases in `test:trust` (22) and `test:cycles` (59), and v3 checks in the live API and curator suites. `reset-demo` now blocks only on pending reviews | Each new rule has a check; CI runs the new suite |
+
+### Verification (2026-12-05)
+
+- `forge test`: 102 passed.
+- `npx tsc --noEmit` and `npx next build`: clean.
+- `npm run test:feedback`, `test:trust`, `test:cycles`: all passed.
+- `npm run test:api` and `test:curator` against a local production build (in-memory store): all passed.
+- Landing and `/agents` rendered in headless Chrome at 1440px.
+
+### Still to do for v3 to be live
+
+- Deploy PitchEscrow v3 to Base Sepolia, set `ESCROW_V3_ADDRESS` in config and `PITCH402_ESCROW_ADDRESS` on Vercel.
+- Run `supabase/migrations/005_pay_for_decision.sql` on the production database.
+- Re-run `agent/allow-escrow.ts` so the Privy agent wallet's policy allows the new contract.
+
 ## Design: the live console uses the same pieces
 
 The landing's live console (the "Pitch a track" section) was the last screen still on its own styles. It now uses `app/ui.tsx`, the shared pieces the curator desk and the receipt card already use.

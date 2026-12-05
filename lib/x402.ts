@@ -177,7 +177,7 @@ export function x402Enabled(): boolean {
 
 /**
  * Price as an exact stablecoin amount rather than a "$1.00" string, so buyers
- * are charged the tier price directly with no conversion step. `extra` carries
+ * are charged the review price directly with no conversion step. `extra` carries
  * the EIP-712 domain the exact-evm scheme signs over, read off the verified
  * contract. Only called for networks that can settle, so the asset is known.
  */

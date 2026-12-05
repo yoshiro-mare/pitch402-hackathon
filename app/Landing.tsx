@@ -3,60 +3,51 @@
 /**
  * The landing page, ported from the Claude Design bundle.
  *
- * One thing changed on the way in. The design shipped its inventory as a prop
- * — fourteen spots taken, a couple carved out by hand — which is fine for a
- * mockup and would be a lie on the front page of a thing that sells those
- * spots. The grid below reads the same API an agent reads, so what a visitor
- * counts is what they can actually buy. If that call fails the grid renders
- * every spot open and says the count is unknown, rather than inventing one.
+ * Everything a visitor counts here comes from the same API an agent reads:
+ * the review price, the review slots left this cycle, the playlist's genres,
+ * AI policy and vetting, and the curator's public record. If that call fails
+ * the numbers read "—" rather than inventing any.
+ *
+ * Since v3 the artist pays for a review, not a position: one flat price, and
+ * the curator is paid for a decision, accept or decline. Nothing here implies
+ * that a slot number is a place on the playlist.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import Image from 'next/image'
+import { FEEDBACK_RULES, KEPT_AFTER_DAYS, REVIEW_WINDOW_HOURS } from '@/config/pitch402.config'
 
-import { ACCENT, BG, DIM, GUTTER, INK, LINE, LINE_2, MAX_W, MONO, MUTED, MUTED_2, PANEL, tierStyle } from './theme'
+import { ACCENT, BG, DIM, GUTTER, INK, LINE, LINE_2, MAX_W, MONO, MUTED, MUTED_2, PANEL } from './theme'
+import { ListingFacts, TrustFacts, UIStyles, type CuratorTrust, type Listing } from './ui'
 
 const API = '/api/v1/playlists/demo'
 const SOURCE = 'https://github.com/yoshiro-mare/pitch402-hackathon'
 
-type Tier = { id: string; label: string; from: number; to: number; price: string }
-
 type Inventory = {
-  spotsPerCycle: number
+  slotsPerCycle: number
+  slotsRemaining: number | null
   cycle: number
-  taken: Set<number>
-  nextFree: number | null
-  tiers: Tier[]
+  reviewPrice: string | null
+  listing: Listing
+  trust: CuratorTrust | null
   playlistUrl: string | null
   /** false until the API has answered, so nothing claims a count it does not have */
   known: boolean
 }
 
 const UNKNOWN: Inventory = {
-  spotsPerCycle: 100,
+  slotsPerCycle: 100,
+  slotsRemaining: null,
   cycle: 1,
-  taken: new Set(),
-  nextFree: 1,
-  tiers: [
-    { id: 'top', label: 'Top', from: 1, to: 1, price: '10' },
-    { id: 'front', label: 'Front', from: 2, to: 3, price: '5' },
-    { id: 'mid', label: 'Mid', from: 4, to: 10, price: '3' },
-    { id: 'shelf', label: 'Shelf', from: 11, to: 100, price: '1' },
-  ],
+  reviewPrice: null,
+  listing: {},
+  trust: null,
   playlistUrl: null,
   known: false,
 }
 
-/** Spots still free inside one band. */
-function freeIn(tier: { from: number; to: number }, taken: Set<number>, perCycle: number): number {
-  let free = 0
-  for (let n = tier.from; n <= Math.min(tier.to, perCycle); n += 1) if (!taken.has(n)) free += 1
-  return free
-}
-
-export default function Landing({ onPickSpot }: { onPickSpot?: (spot: number) => void }) {
+export default function Landing() {
   const [inv, setInv] = useState<Inventory>(UNKNOWN)
-  const [picked, setPicked] = useState<number | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -65,55 +56,30 @@ export default function Landing({ onPickSpot }: { onPickSpot?: (spot: number) =>
       .then((d) => {
         if (cancelled || !d) return
         setInv({
-          spotsPerCycle: d.spots_per_cycle ?? 100,
+          slotsPerCycle: d.review_slots_per_cycle ?? d.spots_per_cycle ?? 100,
+          slotsRemaining: d.slots_remaining ?? d.spots_remaining ?? null,
           cycle: d.cycle ?? 1,
-          taken: new Set<number>((d.sold ?? []).map((s: { spot: number }) => s.spot)),
-          nextFree: d.next_free_spot ?? null,
-          tiers: d.pricing?.tiers ?? UNKNOWN.tiers,
+          reviewPrice: d.pricing?.amount ?? d.pricing?.review_price ?? null,
+          listing: { genres: d.genres, ai_policy: d.ai_policy, vetting: d.vetting },
+          trust: d.curator_trust ?? null,
           playlistUrl: d.spotify?.playlist_url ?? null,
           known: true,
         })
       })
       .catch(() => {
-        // Leave the grid in its unknown state. It renders as all-open and the
-        // counts read "—", which is true: we do not know.
+        // Leave the unknown state. Counts read "—", which is true: we do not know.
       })
     return () => {
       cancelled = true
     }
   }, [])
 
-  const priceOf = useCallback(
-    (n: number): string => inv.tiers.find((t) => n >= t.from && n <= t.to)?.price ?? '1',
-    [inv.tiers],
-  )
-
-  // The selected spot, falling back to the next free one — and falling back
-  // again the moment someone else buys the spot that was selected.
-  const spot = picked !== null && !inv.taken.has(picked) ? picked : (inv.nextFree ?? 1)
-  const spotLabel = String(spot).padStart(2, '0')
-  const unit = priceOf(spot)
-
-  const takenCount = inv.taken.size
-  const freeCount = inv.spotsPerCycle - takenCount
-
-  const pick = useCallback(
-    (n: number) => {
-      setPicked(n)
-      onPickSpot?.(n)
-    },
-    [onPickSpot],
-  )
-
-  // Cheapest band that still has something in it — what the hero offers.
-  const cheapest = useMemo(() => {
-    const open = inv.tiers.filter((t) => !inv.known || freeIn(t, inv.taken, inv.spotsPerCycle) > 0)
-    const prices = (open.length ? open : inv.tiers).map((t) => Number(t.price))
-    return prices.length ? Math.min(...prices) : 1
-  }, [inv.tiers, inv.taken, inv.known, inv.spotsPerCycle])
+  const price = inv.reviewPrice ?? '—'
+  const left = inv.slotsRemaining === null ? '—' : String(inv.slotsRemaining).padStart(2, '0')
 
   return (
     <div style={{ maxWidth: MAX_W, margin: '0 auto', padding: GUTTER }}>
+      <UIStyles />
       <style>{CSS}</style>
 
       <header
@@ -137,7 +103,7 @@ export default function Landing({ onPickSpot }: { onPickSpot?: (spot: number) =>
         */}
         <nav style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end', flex: '1 1 auto', minWidth: 0, gap: 'clamp(14px,3vw,28px)', font: `11px ${MONO}`, letterSpacing: '0.12em', textTransform: 'uppercase', color: MUTED }}>
           <a className="lnk" href="#rails">The rail</a>
-          <a className="lnk" href="#tiers">Tiers</a>
+          <a className="lnk" href="#reviews">Reviews</a>
           <a className="lnk" href="#agents">Agents</a>
           <a className="lnk" href="/curator">Curator sign-in</a>
           <a className="btn-light" href="#console">Open the endpoint</a>
@@ -157,7 +123,7 @@ export default function Landing({ onPickSpot }: { onPickSpot?: (spot: number) =>
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, font: `11px ${MONO}`, letterSpacing: '0.16em', textTransform: 'uppercase', color: MUTED }}>
             <span style={{ width: 26, height: 1, background: ACCENT }} />
-            <span>{inv.spotsPerCycle} spots · one cycle · x402</span>
+            <span>Pay for a review · x402 · Base Sepolia</span>
           </div>
           {/*
             Three words, set one per line. The type is smaller than the two-line
@@ -173,11 +139,12 @@ export default function Landing({ onPickSpot }: { onPickSpot?: (spot: number) =>
             Pitching
           </h1>
           <p style={{ margin: '30px 0 0', fontSize: 'clamp(16px,1.5vw,19px)', lineHeight: 1.5, color: MUTED_2, maxWidth: '30em' }}>
-            Pitch402 turns “please put my song on your playlist” into a paid, refundable review an agent can submit in seconds.
+            The artist, or their agent, pays a curator for a review. The curator accepts and adds the track to their own Spotify
+            playlist, or declines with real feedback. They are paid either way. Silence refunds the artist.
           </p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 36 }}>
             <a className="btn-accent" href="#console">
-              Pitch a track — from {cheapest} USDC
+              Pitch a track{inv.reviewPrice ? ` — ${inv.reviewPrice} USDC per review` : ''}
             </a>
             <a className="btn-ghost" href="#rails">
               How the rail works
@@ -195,15 +162,15 @@ export default function Landing({ onPickSpot }: { onPickSpot?: (spot: number) =>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 8 }}>
             <div style={{ background: 'rgba(11,11,10,0.86)', border: `1px solid ${LINE}`, borderRadius: 3, padding: '16px 20px' }}>
-              <div style={{ font: `10px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>Next free spot</div>
+              <div style={{ font: `10px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>Review slots left</div>
               <div style={{ display: 'flex', alignItems: 'flex-end', gap: 10, marginTop: 8 }}>
-                <span style={{ fontSize: 40, fontWeight: 800, letterSpacing: '-0.05em', lineHeight: 0.85 }}>{spotLabel}</span>
-                <span style={{ font: `11px ${MONO}`, color: MUTED, paddingBottom: 5 }}>/ {inv.spotsPerCycle}</span>
+                <span style={{ fontSize: 40, fontWeight: 800, letterSpacing: '-0.05em', lineHeight: 0.85 }}>{left}</span>
+                <span style={{ font: `11px ${MONO}`, color: MUTED, paddingBottom: 5 }}>/ {inv.slotsPerCycle} · cycle {inv.cycle}</span>
               </div>
             </div>
             <div style={{ background: 'rgba(11,11,10,0.86)', border: `1px solid ${LINE}`, borderRadius: 3, padding: '16px 20px', textAlign: 'right' }}>
-              <div style={{ font: `10px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>Public price</div>
-              <div style={{ font: `26px ${MONO}`, letterSpacing: '-0.03em', marginTop: 8 }}>{unit} USDC</div>
+              <div style={{ font: `10px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>Review price</div>
+              <div style={{ font: `26px ${MONO}`, letterSpacing: '-0.03em', marginTop: 8 }}>{price} USDC</div>
             </div>
           </div>
         </div>
@@ -240,10 +207,10 @@ export default function Landing({ onPickSpot }: { onPickSpot?: (spot: number) =>
       </section>
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'clamp(20px,4vw,56px)', padding: '26px 0', borderTop: `1px solid ${LINE}`, borderBottom: `1px solid ${LINE}`, font: `11px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>
-        <span>Public price</span>
-        <span>Instant slot</span>
-        <span>Machine-readable discovery</span>
-        <span style={{ color: INK }}>No human in the loop</span>
+        <span>One flat price</span>
+        <span>Paid for a decision</span>
+        <span>Silence refunds</span>
+        <span style={{ color: INK }}>No inbox, no signup</span>
       </div>
 
       {/* ── the rail ───────────────────────────────────────────────────── */}
@@ -259,14 +226,14 @@ export default function Landing({ onPickSpot }: { onPickSpot?: (spot: number) =>
         <div style={{ marginTop: 'clamp(36px,5vw,64px)', borderTop: `1px solid ${LINE}` }}>
           <Rail
             n="01"
-            title="Public price"
-            body={`Position is the product. ${inv.tiers.map((t) => (t.from === t.to ? `Spot ${t.from} costs ${t.price}` : `${t.from}–${t.to} cost ${t.price}`)).join(', ')} USDC. The amount is fixed at payment, so retiering never reprices a spot someone already bought.`}
+            title="One flat price"
+            body={`The curator sets one price per review${inv.reviewPrice ? `, ${inv.reviewPrice} USDC on this playlist` : ''}. It does not depend on a slot number, a position on the playlist, or how long a track stays: paying for those would be paying for placement. The amount is fixed at payment and never repriced.`}
             figure={<PriceFigure />}
           />
           <Rail
             n="02"
-            title="Escrowed review"
-            body="Payment opens a review, not a guaranteed placement. The USDC waits in an onchain escrow: the curator is paid only once the track is verified on their own playlist, and a rejection or a missed 72-hour deadline refunds the artist in full."
+            title="Paid for a decision"
+            body={`The USDC waits in an onchain escrow. The curator accepts with a note, and the track is added to their own Spotify playlist, or declines with at least ${FEEDBACK_RULES.declineMinWords} words of feedback and a fit rating. Either way they are paid, so yes is never the only way to earn. No decision within ${REVIEW_WINDOW_HOURS} hours, or a pass, refunds the artist in full.`}
             figure={<SlotFigure />}
           />
           <Rail
@@ -293,53 +260,54 @@ export default function Landing({ onPickSpot }: { onPickSpot?: (spot: number) =>
           <Image src="/demo-playlist.jpg" alt="The Pitch402 Demo Cycle playlist on Spotify" width={1280} height={662} style={{ display: 'block', width: '100%', height: 'auto' }} />
         </a>
         <p style={{ margin: '18px 0 0', font: `12px ${MONO}`, lineHeight: 1.7, color: MUTED, maxWidth: '44em' }}>
-          The curator’s own playlist. Reviews are paid by position in USDC over x402 — an accepted track is inserted after every lower-numbered spot already placed, so the order holds however the reviews arrive.
+          The curator’s own playlist, not a Spotify editorial one. An accepted track is added here the moment the curator says yes. How long it stays is the curator’s choice; Pitch402 only records whether it was kept. Followers is the one audience number the Spotify Web API gives, so no stream counts are shown.
         </p>
       </section>
 
-      {/* ── tiers ──────────────────────────────────────────────────────── */}
-      <section id="tiers" style={{ paddingBottom: 'clamp(56px,8vw,110px)' }}>
+      {/* ── reviews ────────────────────────────────────────────────────── */}
+      <section id="reviews" style={{ paddingBottom: 'clamp(56px,8vw,110px)' }}>
         <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 24, flexWrap: 'wrap', marginBottom: 30 }}>
-          <h2 style={{ margin: 0, fontSize: 'clamp(28px,4vw,54px)', lineHeight: 1, letterSpacing: '-0.045em', fontWeight: 800, textTransform: 'uppercase' }}>Four prices</h2>
+          <h2 style={{ margin: 0, fontSize: 'clamp(28px,4vw,54px)', lineHeight: 1, letterSpacing: '-0.045em', fontWeight: 800, textTransform: 'uppercase' }}>What a review buys</h2>
           <span style={{ font: `11px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>
-            {inv.known ? `${freeCount} open · ${takenCount} taken` : 'loading inventory'}
+            {inv.known && inv.slotsRemaining !== null ? `${inv.slotsRemaining} of ${inv.slotsPerCycle} review slots left` : 'loading'}
           </span>
         </div>
-        {/*
-          Bands, not a hundred buttons. Picking one scrolls to the console and
-          preselects it there; the slot number is the server's answer to that
-          choice, so nothing here has to pretend to know which spot is free.
-        */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(200px,1fr))', gap: 12 }}>
-          {inv.tiers.map((t) => {
-            const { bg, fg } = tierStyle(t.price)
-            const left = freeIn(t, inv.taken, inv.spotsPerCycle)
-            const soldOut = inv.known && left === 0
-            return (
-              <a
-                key={`${t.from}-${t.to}`}
-                href="#console"
-                onClick={() => pick(t.from)}
-                className="band"
-                style={{ opacity: soldOut ? 0.45 : 1 }}
-              >
-                <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <span style={{ width: 14, height: 14, borderRadius: 2, background: bg, border: `1px solid ${bg === 'transparent' ? LINE_2 : bg}`, color: fg }} />
-                  <b style={{ fontSize: 17, fontWeight: 800, letterSpacing: '-0.03em' }}>{t.label}</b>
-                </span>
-                <span style={{ font: `26px ${MONO}`, letterSpacing: '-0.04em' }}>{t.price} USDC</span>
-                <small style={{ font: `10px ${MONO}`, letterSpacing: '0.12em', textTransform: 'uppercase', color: MUTED }}>
-                  {t.from === t.to ? `Spot ${t.from}` : `Spots ${t.from}–${t.to}`}
-                  {inv.known && ` · ${soldOut ? 'sold out' : `${left} open`}`}
-                </small>
-              </a>
-            )
-          })}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: 12 }}>
+          <Outcome
+            label="Accept"
+            title="Added to the playlist"
+            body={`A note of at least ${FEEDBACK_RULES.acceptMinWords} words, and the track goes on the curator’s own Spotify playlist. The curator is paid.`}
+            color={ACCENT}
+          />
+          <Outcome
+            label="Decline"
+            title="Feedback you can use"
+            body={`At least ${FEEDBACK_RULES.declineMinWords} words and a fit rating from ${FEEDBACK_RULES.fitMin} to ${FEEDBACK_RULES.fitMax}. The curator is paid the same as for a yes.`}
+            color={INK}
+          />
+          <Outcome
+            label="Silence or pass"
+            title="Refunded in full"
+            body={`No decision within ${REVIEW_WINDOW_HOURS} hours, or the curator passes without reviewing: every cent goes back to the wallet that paid.`}
+            color={DIM}
+          />
         </div>
-        <p style={{ margin: '24px 0 0', fontSize: 15, lineHeight: 1.6, color: MUTED, maxWidth: '34em' }}>
-          You pick the price. We give you the next open slot in that tier. Numbered inventory still
-          exists — it is what the API quotes and what the receipt records.
+        <p style={{ margin: '24px 0 0', fontSize: 15, lineHeight: 1.6, color: MUTED, maxWidth: '40em' }}>
+          The feedback is hashed into the payout transaction, so nobody can edit it after the curator is paid. Artists rate how
+          useful it was, and the curator&rsquo;s record shows it next to how many accepted tracks were still on the playlist{' '}
+          {KEPT_AFTER_DAYS} days later.
         </p>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(300px,1fr))', gap: 12, marginTop: 30 }}>
+          <div className="band">
+            <span style={{ font: `10px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>This playlist</span>
+            {inv.known ? <ListingFacts listing={inv.listing} /> : <span style={{ color: MUTED }}>—</span>}
+          </div>
+          <div className="band">
+            <span style={{ font: `10px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>Its curator&rsquo;s record</span>
+            {inv.trust ? <TrustFacts trust={inv.trust} /> : <span style={{ color: MUTED }}>—</span>}
+          </div>
+        </div>
       </section>
 
       {/* ── agents ─────────────────────────────────────────────────────── */}
@@ -352,13 +320,13 @@ export default function Landing({ onPickSpot }: { onPickSpot?: (spot: number) =>
               does, unaided
             </h2>
             <p style={{ margin: '24px 0 0', fontSize: 15, lineHeight: 1.6, color: MUTED, maxWidth: '32em' }}>
-              Three calls, no inbox. The price was agreed before payment, and the receipt proves what was bought.
+              Three calls, no inbox. The price is agreed before payment, and the receipt proves what the curator decided.
             </p>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column' }}>
-            <Step n="01" title="Ask the price" body="One call returns the spot, the price, and the exact URL to call next." />
-            <Step n="02" title="Answer the 402" body="The server demands payment in USDC with signed requirements. The wallet signs the amount it was quoted." />
-            <Step n="03" title="Keep the receipt" body="Settlement runs only after the placement succeeds. A spot taken mid-request returns 409 and the buyer is never charged." last />
+            <Step n="01" title="Ask the price" body="One call returns the review price, the curator’s record, the playlist’s AI policy, and the exact URL to call next." />
+            <Step n="02" title="Answer the 402" body="The server demands payment in USDC with signed requirements. The wallet signs the amount it was quoted, and the money waits in escrow." />
+            <Step n="03" title="Read the decision" body="Poll the submission: accepted or declined, with feedback whose hash is in the payout transaction. Rate it with one signature. Silence refunds." last />
           </div>
         </div>
       </section>
@@ -383,7 +351,7 @@ export default function Landing({ onPickSpot }: { onPickSpot?: (spot: number) =>
       <footer style={{ borderTop: `1px solid ${LINE}`, padding: '26px 0 46px', display: 'flex', flexWrap: 'wrap', gap: 18, alignItems: 'center', justifyContent: 'space-between', font: `11px ${MONO}`, letterSpacing: '0.1em', textTransform: 'uppercase', color: DIM }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <Image src="/pitch402-mark.png" alt="" width={18} height={18} style={{ objectFit: 'contain', filter: 'invert(1)' }} />
-          <span>Pitch402 — testnets only, Base Sepolia settles live</span>
+          <span>Pitch402 — testnets only, Base Sepolia settles live · curator-owned playlists, never editorial · no promised streams</span>
         </div>
         <div style={{ display: 'flex', gap: 20 }}>
           <a className="lnk" href="https://x402.org" target="_blank" rel="noopener noreferrer">x402.org</a>
@@ -423,14 +391,26 @@ function Step({ n, title, body, last }: { n: string; title: string; body: string
   )
 }
 
-/** Descending bars: the price ladder from spot 1 down to spot 100. */
+function Outcome({ label, title, body, color }: { label: string; title: string; body: string; color: string }) {
+  return (
+    <div className="band">
+      <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <span style={{ width: 14, height: 14, borderRadius: 2, background: color, border: `1px solid ${LINE_2}` }} />
+        <span style={{ font: `10px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>{label}</span>
+      </span>
+      <b style={{ fontSize: 20, fontWeight: 800, letterSpacing: '-0.03em' }}>{title}</b>
+      <span style={{ fontSize: 14, lineHeight: 1.6, color: MUTED_2 }}>{body}</span>
+    </div>
+  )
+}
+
+/** Equal bars: every review on a playlist costs the same, whatever its slot. */
 function PriceFigure() {
-  const heights = [100, 86, 74, 64, 55, 47, 40, 34, 29, 25]
   return (
     <div style={{ position: 'relative', aspectRatio: '16/10', borderRadius: 3, overflow: 'hidden', background: PANEL }}>
       <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'flex-end', gap: '3%', padding: '16% 9%' }}>
-        {heights.map((h, i) => (
-          <div key={i} style={{ flex: 1, height: `${h}%`, background: i === 0 ? ACCENT : i < 3 ? DIM : '#2E2C28', borderRadius: 1 }} />
+        {Array.from({ length: 10 }, (_, i) => (
+          <div key={i} style={{ flex: 1, height: '52%', background: i === 0 ? ACCENT : '#2E2C28', borderRadius: 1 }} />
         ))}
       </div>
       <div style={{ position: 'absolute', left: '9%', right: '9%', bottom: '16%', height: 1, background: '#3A3833' }} />
@@ -438,7 +418,7 @@ function PriceFigure() {
   )
 }
 
-/** One slot lighting up in a row of empties: the bought position. */
+/** One review lighting up in a row of empties: a decision made. */
 function SlotFigure() {
   return (
     <div style={{ position: 'relative', aspectRatio: '16/10', borderRadius: 3, overflow: 'hidden', background: PANEL }}>
@@ -498,7 +478,6 @@ a { color: ${INK}; text-decoration: none; }
 .band { display: flex; flex-direction: column; gap: 10px; padding: 20px;
   border: 1px solid ${LINE_2}; border-radius: 3px; background: ${PANEL};
   transition: border-color .15s ease, transform .12s ease; }
-.band:hover { border-color: ${INK}; transform: translateY(-2px); }
 
 html { scroll-behavior: smooth; }
 `

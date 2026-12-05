@@ -9,10 +9,10 @@ export const maxDuration = 60
  * Daily upkeep, run by Vercel Cron:
  *
  * - reviews: opens escrow for any settled payment whose open did not land, and
- *   refunds every review past its deadline
- * - terms: moves each playlist to its current cycle (rolling 3m/1y placements
- *   over), checks every live placement is still on the curator's playlist, and
- *   takes tracks whose term ended off it. See docs/CYCLES.md.
+ *   refunds every review past its deadline with no decision
+ * - terms: moves each playlist to its current cycle, checks that accepted
+ *   tracks are still on the curator's playlist (the public "kept" record), and
+ *   finishes v2 paid terms. See docs/CYCLES.md.
  *
  * Public on purpose. It only does what the server already owes, or what the
  * contract lets anyone do after a deadline, so calling it more often only makes

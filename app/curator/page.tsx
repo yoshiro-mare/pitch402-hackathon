@@ -3,9 +3,11 @@
 /**
  * The curator's side of Pitch402.
  *
- * Sign in with the wallet that gets paid, then work the review queue: accept a
- * track and Pitch402 adds it to your Spotify playlist, checks it is there and
- * releases the escrow to you; reject it and the artist is refunded onchain.
+ * Sign in with the wallet that gets paid, then work the review queue. Every
+ * review ends in a decision, and the curator is paid the same for either one:
+ * accept with a short note and Pitch402 adds the track to your Spotify
+ * playlist; decline with real feedback and a fit rating. Passing without
+ * reviewing, or letting the deadline go by, refunds the artist in full.
  *
  * Everything here calls the same /api/v1/curator endpoints a curator's own
  * agent would call with an agent key. The session token lives in this tab's
@@ -14,9 +16,10 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import Image from 'next/image'
-import { createWalletClient, custom, type Hex } from 'viem'
+import { createWalletClient, custom } from 'viem'
 import { baseSepolia } from 'viem/chains'
 import { createSiweMessage } from 'viem/siwe'
+import { AI_POLICIES, FEEDBACK_RULES, KEPT_AFTER_DAYS, REVIEW_WINDOW_HOURS } from '@/config/pitch402.config'
 import { connect, explain, injected, EXPLORER } from '../wallet'
 import { MAX_W } from '../theme'
 import {
@@ -29,8 +32,10 @@ import {
   Eyebrow,
   Field,
   INK,
+  LEGACY_STATUSES,
   LINE,
   LINE_2,
+  ListingFacts,
   MONO,
   MUTED,
   MUTED_2,
@@ -46,60 +51,85 @@ import {
   WARN,
   fmtDate,
   inputStyle,
+  pct,
   shortAddr,
-  tierColors,
   timeLeft,
   usd,
+  wordCount,
+  type CuratorTrust,
+  type Listing,
 } from '../ui'
 
-type Tier = { id: string; label: string; from: number; to: number; price: string }
-type CuratorPlaylist = {
+type CuratorPlaylist = Listing & {
   id: string
   name: string
   cycle: number
   cycle_ends_at: string
   status: string
+  slots_remaining?: number
   spots_remaining: number
   payout_wallet: string | null
-  pricing: { tiers: Tier[]; termMultipliers: Record<string, number> }
+  pricing: { review_price: string; currency: string; note: string }
+  genres: string[]
+  ai_policy: { policy: string; note: string }
   spotify: { connected: boolean; playlist_url: string | null; followers: number | null; connect_url: string }
 }
-type Trust = {
-  label: string
-  counts?: { reviews: number; decided: number; accepted: number; rejected: number; expired_without_decision: number; in_progress: number }
-  acceptance_rate?: number | null
-  median_response_hours?: number | null
-  expired_share?: number | null
-  refunded_usdc?: string
-  note: string
-  profile_url?: string
+
+/**
+ * The record artists see. /curator/me serves the compact public block; the
+ * nested feedback/kept/money blocks appear on the full profile and are read
+ * when present.
+ */
+type Trust = CuratorTrust & {
+  feedback?: { rated: number; average_usefulness: number | null }
+  kept?: { kept: number; removed_within_days: number; still_watching: number; kept_share: number | null; after_days: number }
+  money?: { reviewed: string; paid_to_curator: string; released?: string; refunded: string; held_in_escrow: string }
 }
+
 type Me = {
   curator: { id: string; wallet: string; name: string | null }
   playlists: CuratorPlaylist[]
   public_trust: Trust
 }
+
+type Split = { curator: string; platform_fee: string; fee_bps: number }
+
 type Submission = {
   submission_id: string
   playlist_id: string
+  slot?: number
   spot: number
-  term: string
   status: string
   status_note: string
+  status_reason?: string | null
   deadline: string | null
   amount_paid: string
   track_uri: string
   track: { name: string; artists: string[]; url?: string; album_image?: string | null } | null
   payer: string | null
+  ai_usage?: string
   overdue?: boolean
-  term_status: { status: string; ends_at: string | null; removed_early_at: string | null }
+  decision: {
+    accepted: boolean
+    feedback: string
+    fit_rating: number | null
+    artist_rating: number | null
+  } | null
+  term_status:
+    | { model: 'kept_check'; status: 'not_added' | 'watching' | 'kept' | 'removed'; removed_at: string | null; kept_after_days: number }
+    | { model: 'v2_paid_term'; status: string; removed_early_at: string | null }
   decided_at?: string | null
   added_at?: string
-  escrow: { payout_on_accept: { curator: string; platform_fee: string; fee_bps: number }; close_tx_url: string | null; open_tx_url?: string | null }
+  spotify: { status: string; playlist_url: string | null; error: string | null; retry: unknown }
+  escrow: { payout_on_decision?: Split; payout_on_accept?: Split; close_tx_url: string | null; open_tx_url?: string | null }
 }
+type Queue = { count: number; pending: number; removed_from_playlist: number; submissions: Submission[] }
 type Key = { id: string; label: string | null; prefix: string; created_at: string; revoked_at: string | null }
 
 const TOKEN_KEY = 'pitch402.curator.token'
+const PAID = new Set(['accepted', 'declined', 'placed', 'completed'])
+
+const splitOf = (s: Submission): Split | undefined => s.escrow.payout_on_decision ?? s.escrow.payout_on_accept
 
 async function api<T>(token: string, path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(path, {
@@ -114,7 +144,7 @@ async function api<T>(token: string, path: string, init: RequestInit = {}): Prom
 export default function CuratorPage() {
   const [token, setToken] = useState<string | null>(null)
   const [me, setMe] = useState<Me | null>(null)
-  const [queue, setQueue] = useState<Submission[]>([])
+  const [queue, setQueue] = useState<Queue | null>(null)
   const [keys, setKeys] = useState<Key[]>([])
   const [busy, setBusy] = useState<string | null>(null)
   const [notice, setNotice] = useState<{ tone: 'ok' | 'bad'; text: string } | null>(null)
@@ -139,11 +169,11 @@ export default function CuratorPage() {
     try {
       const [m, q, k] = await Promise.all([
         api<Me>(t, '/api/v1/curator/me'),
-        api<{ submissions: Submission[] }>(t, '/api/v1/curator/submissions'),
+        api<Queue>(t, '/api/v1/curator/submissions'),
         api<{ keys: Key[] }>(t, '/api/v1/curator/keys'),
       ])
       setMe(m)
-      setQueue(q.submissions)
+      setQueue(q)
       setKeys(k.keys)
     } catch (err) {
       sessionStorage.removeItem(TOKEN_KEY)
@@ -206,15 +236,20 @@ export default function CuratorPage() {
           to listen
         </Title>
         <p style={{ margin: '26px 0 0', fontSize: 'clamp(16px,1.5vw,19px)', lineHeight: 1.5, color: MUTED_2, maxWidth: '34em' }}>
-          Artists pay for a review of their track. Nothing is placed without your yes, and every decision is settled onchain.
+          Artists pay for a review of their track. You are paid for an honest decision, yes or no. Nothing goes on your playlist without
+          your yes, and every decision is settled onchain.
         </p>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: 8, marginTop: 32, maxWidth: 900 }}>
-          <HowStep n="01" title="Artist pays" body="USDC waits in escrow on Base Sepolia, not with us." />
-          <HowStep n="02" title="You decide" body="Accept and Pitch402 adds the track to your Spotify playlist and checks it is there." />
+          <HowStep n="01" title="Artist pays" body="One flat review price you set. The USDC waits in escrow on Base Sepolia, not with us." />
+          <HowStep
+            n="02"
+            title="You decide"
+            body={`Accept with a short note and Pitch402 adds the track to your Spotify playlist. Or decline with at least ${FEEDBACK_RULES.declineMinWords} words of feedback and a fit rating.`}
+          />
           <HowStep
             n="03"
-            title="Escrow settles"
-            body={`Accepted: paid to your wallet${feePct ? `, less the ${feePct} platform fee` : ', less the platform fee'}. Rejected: the artist gets everything back.`}
+            title="Paid either way"
+            body={`Accept or decline, the escrow pays your wallet${feePct ? `, less the ${feePct} platform fee` : ', less the platform fee'}. Pass, or no decision in ${REVIEW_WINDOW_HOURS} hours, and the artist gets everything back.`}
           />
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', marginTop: 32 }}>
@@ -231,14 +266,13 @@ export default function CuratorPage() {
   }
 
   const t = token
-  const open = queue.filter((s) => s.status === 'pending_review' || s.status === 'accepted')
-  const done = queue.filter((s) => !(s.status === 'pending_review' || s.status === 'accepted')).slice(0, 20)
-  // Net USDC released to the curator: each accepted review's own onchain split.
-  const earned = queue
-    .filter((s) => s.status === 'placed' || s.status === 'completed')
-    .reduce((sum, s) => sum + Number(s.escrow.payout_on_accept.curator), 0)
-  const tiers = me.playlists.flatMap((p) => p.pricing.tiers.map((tier) => ({ ...tier, playlist: p.id })))
-  const tierOf = (s: Submission) => tiers.find((x) => x.playlist === s.playlist_id && s.spot >= x.from && s.spot <= x.to)
+  const all = queue?.submissions ?? []
+  const open = all.filter((s) => s.status === 'pending_review')
+  // Accepted, but the Spotify write failed: retrying is free and the curator's job.
+  const retry = all.filter((s) => s.status === 'accepted' && s.spotify.status === 'failed')
+  const done = all.filter((s) => s.status !== 'pending_review').slice(0, 20)
+  // Net USDC paid to the curator: each decided review's own onchain split.
+  const earned = all.filter((s) => PAID.has(s.status)).reduce((sum, s) => sum + Number(splitOf(s)?.curator ?? 0), 0)
 
   return (
     <Shell
@@ -260,7 +294,7 @@ export default function CuratorPage() {
         eyebrow="Your public record"
         title="What artists see"
         aside={
-          <Chip bg={me.public_trust.label === 'new' ? undefined : OK} fg={me.public_trust.label === 'new' ? WARN : BG} border={me.public_trust.label === 'new' ? WARN : undefined}>
+          <Chip bg={me.public_trust.label === 'established' ? OK : undefined} fg={me.public_trust.label === 'established' ? BG : WARN} border={me.public_trust.label === 'established' ? undefined : WARN}>
             {me.public_trust.label === 'new' ? 'New curator' : me.public_trust.label}
           </Chip>
         }
@@ -269,12 +303,26 @@ export default function CuratorPage() {
       </Section>
 
       <Section index="02" eyebrow="Review queue" title={open.length ? `${open.length} waiting` : 'Nothing waiting'}>
+        <p style={{ color: MUTED_2, margin: '0 0 16px', maxWidth: '46em', lineHeight: 1.6 }}>
+          You are paid the same for a yes or a no. What makes it count is the reason: a note of at least {FEEDBACK_RULES.acceptMinWords} words
+          to accept, at least {FEEDBACK_RULES.declineMinWords} words and a fit rating to decline. If a track is not for you to judge, pass and the
+          artist is refunded.
+        </p>
         {open.length === 0 && <p style={{ color: MUTED, margin: 0 }}>New reviews appear here the moment an artist pays.</p>}
         <div style={{ display: 'grid', gap: 8 }}>
           {open.map((s) => (
-            <QueueCard key={s.submission_id} s={s} tier={tierOf(s)} busy={busy} token={t} run={run} />
+            <QueueCard key={s.submission_id} s={s} busy={busy} token={t} run={run} />
+          ))}
+          {retry.map((s) => (
+            <RetryCard key={s.submission_id} s={s} busy={busy} token={t} run={run} />
           ))}
         </div>
+        {queue && queue.removed_from_playlist > 0 && (
+          <Notice tone="warn">
+            {queue.removed_from_playlist} accepted track{queue.removed_from_playlist === 1 ? ' was' : 's were'} later found missing from your
+            playlist. That shows on your public record as the kept share.
+          </Notice>
+        )}
         {done.length > 0 && <RecentDecisions done={done} startOpen={open.length === 0} />}
       </Section>
 
@@ -289,7 +337,8 @@ export default function CuratorPage() {
 
       <Section index="04" eyebrow="Automation" title="Agent keys">
         <p style={{ color: MUTED_2, margin: '0 0 16px', maxWidth: '40em', lineHeight: 1.6 }}>
-          Give your own agent a key to read the queue, accept, reject and edit prices. It cannot move your payout wallet or mint more keys.
+          Give your own agent a key to read the queue, accept, decline or pass, and edit your listing. It cannot move your payout wallet or
+          mint more keys.
         </p>
         {newKey && (
           <Notice tone="ok">
@@ -338,13 +387,10 @@ export default function CuratorPage() {
 
 type Run = (label: string, fn: () => Promise<string | void>) => Promise<void>
 
-/** One paid review waiting for the curator: the song, the money, the clock, the two buttons. */
-function QueueCard({ s, tier, busy, token, run }: { s: Submission; tier?: Tier; busy: string | null; token: string; run: Run }) {
-  const left = timeLeft(s.deadline)
-  const split = s.escrow.payout_on_accept
-  const tc = tier ? tierColors(tier.id) : null
+/** The song, the money and the clock: the top of every queue card. */
+function TrackHead({ s, extra }: { s: Submission; extra?: ReactNode }) {
   return (
-    <Panel hover style={{ display: 'flex', gap: 18, alignItems: 'center', flexWrap: 'wrap' }}>
+    <div style={{ display: 'flex', gap: 18, alignItems: 'center', flexWrap: 'wrap' }}>
       <Art src={s.track?.album_image} size={72} />
       <div style={{ flex: '1 1 260px', minWidth: 0 }}>
         <div style={{ fontSize: 19, fontWeight: 700, letterSpacing: '-0.02em', lineHeight: 1.2 }}>
@@ -358,57 +404,191 @@ function QueueCard({ s, tier, busy, token, run }: { s: Submission; tier?: Tier; 
         </div>
         {s.track && <div style={{ color: MUTED_2, marginTop: 3 }}>{s.track.artists.join(', ')}</div>}
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 12 }}>
-          <Chip bg={tc?.bg} fg={tc?.fg}>Spot {s.spot}</Chip>
-          {tier && <Chip>{tier.label}</Chip>}
-          <Chip>{s.term}</Chip>
+          <Chip>Slot {s.slot ?? s.spot}</Chip>
           <Chip>{s.playlist_id}</Chip>
-          {s.status === 'accepted' && <StatusPill status="accepted" />}
+          {s.ai_usage && <Chip>AI use: {s.ai_usage === 'not_stated' ? 'not stated' : s.ai_usage}</Chip>}
         </div>
       </div>
-      <div style={{ flex: '0 0 auto', textAlign: 'right' }}>
-        <Eyebrow style={{ justifyContent: 'flex-end' }}>You get</Eyebrow>
-        <div style={{ font: `26px ${MONO}`, letterSpacing: '-0.03em', marginTop: 6 }}>{usd(split.curator)}</div>
-        <div style={{ font: `11px ${MONO}`, color: MUTED, marginTop: 4 }}>
-          of {usd(s.amount_paid)} USDC · {split.fee_bps / 100}% fee
-        </div>
-        <div style={{ font: `11px ${MONO}`, color: s.overdue || !left ? BAD : WARN, marginTop: 6 }}>
-          {s.overdue || !left ? 'Deadline passed · refunding' : `⏱ ${left}`}
-        </div>
-      </div>
-      <div style={{ display: 'flex', gap: 8, flex: '0 0 auto' }}>
+      {extra}
+    </div>
+  )
+}
+
+function FitSelect({ value, onChange, optional }: { value: string; onChange: (v: string) => void; optional?: boolean }) {
+  return (
+    <Field label={`Fit rating${optional ? ' · optional' : ''}`} style={{ maxWidth: 220 }}>
+      <select className="ui-input" style={inputStyle} value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">{optional ? 'No rating' : 'Pick 1–5'}</option>
+        {Array.from({ length: FEEDBACK_RULES.fitMax - FEEDBACK_RULES.fitMin + 1 }, (_, i) => FEEDBACK_RULES.fitMin + i).map((n) => (
+          <option key={n} value={n}>
+            {n} {n === FEEDBACK_RULES.fitMin ? '· not a fit' : n === FEEDBACK_RULES.fitMax ? '· perfect fit' : ''}
+          </option>
+        ))}
+      </select>
+    </Field>
+  )
+}
+
+/**
+ * One paid review waiting for a decision. Accept and decline pay the curator
+ * the same; each needs its own reason. Passing refunds the artist.
+ */
+function QueueCard({ s, busy, token, run }: { s: Submission; busy: string | null; token: string; run: Run }) {
+  const [mode, setMode] = useState<'accept' | 'decline' | null>(null)
+  const [text, setText] = useState('')
+  const [fit, setFit] = useState('')
+  const left = timeLeft(s.deadline)
+  const split = splitOf(s)
+  const words = wordCount(text)
+  const min = mode === 'decline' ? FEEDBACK_RULES.declineMinWords : FEEDBACK_RULES.acceptMinWords
+  const tooLong = text.length > FEEDBACK_RULES.maxChars
+  const ready = mode !== null && words >= min && !tooLong && (mode === 'accept' || fit !== '')
+  const closed = s.overdue || !left
+
+  function submit() {
+    if (!mode) return
+    const id = s.submission_id
+    const fitRating = fit === '' ? undefined : Number(fit)
+    void run(`${mode}-${id}`, async () => {
+      if (mode === 'accept') {
+        const r = await api<{ status: string; spotify?: { status: string } }>(token, `/api/v1/submissions/${id}/accept`, {
+          method: 'POST',
+          body: JSON.stringify({ note: text, fit_rating: fitRating }),
+        })
+        return r.spotify?.status === 'placed'
+          ? 'Accepted and paid. The track is on your playlist.'
+          : 'Accepted and paid. The Spotify write did not go through; retry it below, free.'
+      }
+      await api(token, `/api/v1/submissions/${id}/reject`, { method: 'POST', body: JSON.stringify({ feedback: text, fit_rating: fitRating }) })
+      return 'Declined and paid. The artist gets your feedback.'
+    })
+  }
+
+  return (
+    <Panel hover>
+      <TrackHead
+        s={s}
+        extra={
+          <div style={{ flex: '0 0 auto', textAlign: 'right' }}>
+            <Eyebrow style={{ justifyContent: 'flex-end' }}>You get, either way</Eyebrow>
+            <div style={{ font: `26px ${MONO}`, letterSpacing: '-0.03em', marginTop: 6 }}>{split ? usd(split.curator) : usd(s.amount_paid)}</div>
+            <div style={{ font: `11px ${MONO}`, color: MUTED, marginTop: 4 }}>
+              of {usd(s.amount_paid)} USDC{split ? ` · ${split.fee_bps / 100}% fee` : ''}
+            </div>
+            <div style={{ font: `11px ${MONO}`, color: closed ? BAD : WARN, marginTop: 6 }}>{closed ? 'Deadline passed · refunding' : `⏱ ${left}`}</div>
+          </div>
+        }
+      />
+
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 16 }}>
         <button
-          className="ui-btn ui-btn--accent"
-          disabled={busy !== null || s.overdue}
-          onClick={() =>
-            run(`accept-${s.submission_id}`, async () => {
-              const r = await api<{ status: string }>(token, `/api/v1/submissions/${s.submission_id}/accept`, { method: 'POST' })
-              return r.status === 'placed' ? 'Added to your playlist and paid out.' : 'Accepted. Verification pending.'
-            })
-          }
+          className={`ui-btn ${mode === 'accept' ? 'ui-btn--accent' : 'ui-btn--ghost'}`}
+          disabled={busy !== null || closed}
+          aria-pressed={mode === 'accept'}
+          onClick={() => setMode(mode === 'accept' ? null : 'accept')}
         >
-          {busy === `accept-${s.submission_id}` ? 'Adding…' : s.status === 'accepted' ? 'Retry' : 'Accept'}
+          Accept
         </button>
-        {s.status === 'pending_review' && (
-          <button
-            className="ui-btn ui-btn--danger"
-            disabled={busy !== null}
-            onClick={() => {
-              const reason = window.prompt('Reason for the artist (optional):') ?? null
-              void run(`reject-${s.submission_id}`, async () => {
-                await api(token, `/api/v1/submissions/${s.submission_id}/reject`, { method: 'POST', body: JSON.stringify({ reason }) })
-                return 'Rejected. The artist was refunded.'
-              })
-            }}
-          >
-            {busy === `reject-${s.submission_id}` ? 'Refunding…' : 'Reject'}
-          </button>
-        )}
+        <button
+          className={`ui-btn ${mode === 'decline' ? 'ui-btn--light' : 'ui-btn--ghost'}`}
+          disabled={busy !== null || closed}
+          aria-pressed={mode === 'decline'}
+          onClick={() => setMode(mode === 'decline' ? null : 'decline')}
+        >
+          Decline with feedback
+        </button>
+        <button
+          className="ui-btn ui-btn--danger"
+          disabled={busy !== null || closed}
+          onClick={() => {
+            if (!window.confirm('Pass without reviewing? The artist is refunded in full and you are not paid.')) return
+            const reason = window.prompt('Reason for the artist (optional):') || undefined
+            void run(`cancel-${s.submission_id}`, async () => {
+              await api(token, `/api/v1/submissions/${s.submission_id}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) })
+              return 'Passed. The artist was refunded in full.'
+            })
+          }}
+        >
+          {busy === `cancel-${s.submission_id}` ? 'Refunding…' : 'Pass (refund artist)'}
+        </button>
       </div>
+
+      {mode && (
+        <div style={{ marginTop: 16, borderTop: `1px solid ${LINE}`, paddingTop: 16, display: 'grid', gap: 12 }}>
+          <Field label={mode === 'accept' ? `Note to the artist · at least ${FEEDBACK_RULES.acceptMinWords} words` : `Feedback the artist can use · at least ${FEEDBACK_RULES.declineMinWords} words`}>
+            <textarea
+              className="ui-input"
+              rows={mode === 'accept' ? 3 : 6}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder={
+                mode === 'accept'
+                  ? 'What made it a yes.'
+                  : 'What works, what does not, and what would make it a fit: production, arrangement, mix, the playlist’s sound.'
+              }
+              style={{ ...inputStyle, height: 'auto', padding: '10px 12px', fontFamily: 'inherit', lineHeight: 1.5, resize: 'vertical' }}
+            />
+          </Field>
+          <div style={{ font: `11px ${MONO}`, color: words >= min && !tooLong ? OK : MUTED }}>
+            {words} / {min} words{tooLong ? ` · over ${FEEDBACK_RULES.maxChars} characters` : ''}
+          </div>
+          <FitSelect value={fit} onChange={setFit} optional={mode === 'accept'} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+            <button className={`ui-btn ${mode === 'accept' ? 'ui-btn--accent' : 'ui-btn--light'}`} disabled={busy !== null || !ready} onClick={submit}>
+              {busy === `${mode}-${s.submission_id}`
+                ? mode === 'accept'
+                  ? 'Adding…'
+                  : 'Sending…'
+                : mode === 'accept'
+                  ? 'Accept, add to my playlist and get paid'
+                  : 'Decline and get paid'}
+            </button>
+            <span style={{ font: `11px ${MONO}`, color: MUTED, lineHeight: 1.6, maxWidth: '40em' }}>
+              The text is hashed into the payout transaction, so it cannot be edited later. The artist can rate how useful it was.
+            </span>
+          </div>
+        </div>
+      )}
     </Panel>
   )
 }
 
-/** The last 20 closed reviews, one line each, with the onchain proof. */
+/** Accepted and paid, but Spotify refused the write. Accepting again retries it at no cost. */
+function RetryCard({ s, busy, token, run }: { s: Submission; busy: string | null; token: string; run: Run }) {
+  return (
+    <Panel hover style={{ borderColor: `color-mix(in oklch, ${WARN} 40%, ${LINE})` }}>
+      <TrackHead s={s} extra={<StatusPill status={s.status} />} />
+      <Notice tone="warn">
+        Accepted and paid, but the track is not on your playlist yet{s.spotify.error ? `: ${s.spotify.error}` : '.'} Retrying is free.
+      </Notice>
+      <button
+        className="ui-btn ui-btn--accent"
+        style={{ marginTop: 12 }}
+        disabled={busy !== null}
+        onClick={() =>
+          run(`retry-${s.submission_id}`, async () => {
+            await api(token, `/api/v1/submissions/${s.submission_id}/accept`, {
+              method: 'POST',
+              body: JSON.stringify({ note: s.decision?.feedback, fit_rating: s.decision?.fit_rating ?? undefined }),
+            })
+            return 'Retried the Spotify write.'
+          })
+        }
+      >
+        {busy === `retry-${s.submission_id}` ? 'Adding…' : 'Retry adding to Spotify'}
+      </button>
+    </Panel>
+  )
+}
+
+const KEPT_LABEL: Record<string, { text: string; color: string }> = {
+  not_added: { text: 'not on the playlist yet', color: WARN },
+  watching: { text: 'on the playlist · watching', color: MUTED_2 },
+  kept: { text: `kept ${KEPT_AFTER_DAYS}+ days`, color: OK },
+  removed: { text: `removed within ${KEPT_AFTER_DAYS} days`, color: BAD },
+}
+
+/** The last 20 closed reviews: decision, feedback, ratings, kept status, onchain proof. */
 function RecentDecisions({ done, startOpen }: { done: Submission[]; startOpen: boolean }) {
   return (
     <details open={startOpen} style={{ marginTop: 20 }}>
@@ -416,43 +596,67 @@ function RecentDecisions({ done, startOpen }: { done: Submission[]; startOpen: b
         Recent decisions · {done.length}
       </summary>
       <div style={{ marginTop: 12, border: `1px solid ${LINE}`, borderRadius: 3 }}>
-        {done.map((s, i) => (
-          <div
-            key={s.submission_id}
-            style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', padding: '12px 16px', borderTop: i ? `1px solid ${LINE}` : 'none' }}
-          >
-            <Art src={s.track?.album_image} size={36} />
-            <div style={{ flex: '1 1 220px', minWidth: 0 }}>
-              <div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.track?.name ?? s.track_uri}</div>
-              <div style={{ font: `11px ${MONO}`, color: MUTED, marginTop: 2 }}>
-                {s.playlist_id} · spot {s.spot} · {s.term} · {usd(s.amount_paid)} USDC
+        {done.map((s, i) => {
+          const kept = s.term_status.model === 'kept_check' ? KEPT_LABEL[s.term_status.status] : null
+          const v2Removed = s.term_status.model === 'v2_paid_term' ? s.term_status.removed_early_at : null
+          return (
+            <div key={s.submission_id} style={{ padding: '12px 16px', borderTop: i ? `1px solid ${LINE}` : 'none' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+                <Art src={s.track?.album_image} size={36} />
+                <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+                  <div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.track?.name ?? s.track_uri}</div>
+                  <div style={{ font: `11px ${MONO}`, color: MUTED, marginTop: 2 }}>
+                    {s.playlist_id} · slot {s.slot ?? s.spot} · {usd(s.amount_paid)} USDC · {fmtDate(s.decided_at ?? null)}
+                    {LEGACY_STATUSES.has(s.status) ? ' · history, earlier model' : ''}
+                  </div>
+                </div>
+                <StatusPill status={s.status} />
+                {s.escrow.close_tx_url ? (
+                  <a className="ui-link" style={{ font: `11px ${MONO}` }} href={s.escrow.close_tx_url} target="_blank" rel="noreferrer">
+                    tx ↗
+                  </a>
+                ) : (
+                  <span style={{ font: `11px ${MONO}`, color: DIM }}>—</span>
+                )}
               </div>
-              {s.term_status.removed_early_at && (
-                <div style={{ font: `11px ${MONO}`, color: BAD, marginTop: 4 }}>
-                  Removed before its term ended ({fmtDate(s.term_status.removed_early_at)}) · shown on the submission
+              {(s.decision || kept || v2Removed || s.status_reason) && (
+                <div style={{ marginLeft: 50, marginTop: 8, display: 'grid', gap: 6 }}>
+                  {s.decision && (
+                    <div style={{ fontSize: 14, lineHeight: 1.5, color: MUTED_2, whiteSpace: 'pre-wrap' }}>
+                      <span style={{ font: `10px ${MONO}`, letterSpacing: '0.12em', textTransform: 'uppercase', color: MUTED }}>
+                        {s.decision.accepted ? 'Note' : 'Feedback'} ·{' '}
+                      </span>
+                      {s.decision.feedback}
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', font: `11px ${MONO}`, color: MUTED }}>
+                    {s.decision && <span>Fit {s.decision.fit_rating === null ? '—' : `${s.decision.fit_rating}/5`}</span>}
+                    {s.decision && <span>Artist rated {s.decision.artist_rating === null ? 'not yet' : `${s.decision.artist_rating}/5`}</span>}
+                    {kept && <span style={{ color: kept.color }}>{kept.text}</span>}
+                    {v2Removed && <span style={{ color: BAD }}>v2: removed before its paid term ended ({fmtDate(v2Removed)})</span>}
+                    {!s.decision && s.status_reason && <span>{s.status_reason}</span>}
+                  </div>
                 </div>
               )}
             </div>
-            <StatusPill status={s.status} />
-            {s.escrow.close_tx_url ? (
-              <a className="ui-link" style={{ font: `11px ${MONO}` }} href={s.escrow.close_tx_url} target="_blank" rel="noreferrer">
-                tx ↗
-              </a>
-            ) : (
-              <span style={{ font: `11px ${MONO}`, color: DIM }}>—</span>
-            )}
-          </div>
-        ))}
+          )
+        })}
       </div>
     </details>
   )
 }
 
+const AI_POLICY_TEXT: Record<string, string> = {
+  open: 'Open: any track; stating AI use is optional',
+  disclosed: 'Disclosed: any track, AI use must be stated',
+  no_generated: 'No generated: AI-assisted is fine, fully AI-made is not',
+  no_ai: 'No AI: human-made tracks only',
+}
+
 function PlaylistCard({ playlist: p, token, busy, run }: { playlist: CuratorPlaylist; token: string; busy: string | null; run: Run }) {
-  const [tiers, setTiers] = useState<Record<string, string>>(() => Object.fromEntries(p.pricing.tiers.map((t) => [t.id, t.price])))
-  const [mult, setMult] = useState<Record<string, string>>(() =>
-    Object.fromEntries(Object.entries(p.pricing.termMultipliers).map(([k, v]) => [k, String(v)])),
-  )
+  const [price, setPrice] = useState(p.pricing.review_price)
+  const [genres, setGenres] = useState(p.genres.join(', '))
+  const [policy, setPolicy] = useState(p.ai_policy.policy)
   const [wallet, setWallet] = useState(p.payout_wallet ?? '')
 
   return (
@@ -463,7 +667,7 @@ function PlaylistCard({ playlist: p, token, busy, run }: { playlist: CuratorPlay
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
             <Chip>{p.id}</Chip>
             <Chip>Cycle {p.cycle} · ends {fmtDate(p.cycle_ends_at)}</Chip>
-            <Chip>{p.spots_remaining} spots free</Chip>
+            <Chip>{p.slots_remaining ?? p.spots_remaining} review slots left</Chip>
             <a className="ui-link" style={{ font: `11px ${MONO}`, alignSelf: 'center', marginLeft: 4 }} href={`/api/v1/playlists/${p.id}`} target="_blank" rel="noreferrer">
               public API ↗
             </a>
@@ -497,51 +701,45 @@ function PlaylistCard({ playlist: p, token, busy, run }: { playlist: CuratorPlay
           </button>
         </div>
       </div>
-      {!p.spotify.connected && (
-        <Notice tone="warn">Accepted tracks cannot be added or verified until you connect Spotify.</Notice>
-      )}
+      {!p.spotify.connected && <Notice tone="warn">Accepted tracks cannot be added to your playlist until you connect Spotify. Connecting also proves you own it.</Notice>}
+
+      <div style={{ marginTop: 16 }}>
+        <Eyebrow>What artists see</Eyebrow>
+        <div style={{ marginTop: 10 }}>
+          <ListingFacts listing={p} />
+        </div>
+      </div>
 
       <div style={{ borderTop: `1px solid ${LINE}`, marginTop: 20, paddingTop: 18 }}>
-        <Eyebrow>Prices · USDC per cycle</Eyebrow>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 8, marginTop: 12 }}>
-          {p.pricing.tiers.map((t) => {
-            const c = tierColors(t.id)
-            return (
-              <div key={t.id} style={{ border: `1px solid ${LINE_2}`, borderRadius: 3, overflow: 'hidden' }}>
-                <div style={{ background: c.bg, color: c.fg, padding: '8px 12px', display: 'flex', justifyContent: 'space-between', gap: 8, font: `10px ${MONO}`, letterSpacing: '0.12em', textTransform: 'uppercase' }}>
-                  <span style={{ fontWeight: 700 }}>{t.label}</span>
-                  <span>{t.from === t.to ? `spot ${t.from}` : `${t.from}–${t.to}`}</span>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px', background: BG }}>
-                  <input
-                    className="ui-input"
-                    aria-label={`${t.label} price in USDC`}
-                    style={{ ...inputStyle, border: 'none', padding: 0, fontSize: 22, background: 'transparent' }}
-                    value={tiers[t.id]}
-                    onChange={(e) => setTiers({ ...tiers, [t.id]: e.target.value })}
-                  />
-                  <span style={{ font: `11px ${MONO}`, color: MUTED }}>USDC</span>
-                </div>
-              </div>
-            )
-          })}
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 12, marginTop: 18 }}>
-          {Object.keys(mult).map((term) => (
-            <Field key={term} label={`${term} multiplier`}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(200px,1fr))', gap: 12 }}>
+          <Field label="Review price · USDC">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, border: `1px solid ${LINE_2}`, borderRadius: 2, padding: '0 12px', background: BG }}>
               <input
                 className="ui-input"
-                style={{ ...inputStyle, color: term === 'cycle' ? DIM : INK }}
-                value={mult[term]}
-                disabled={term === 'cycle'}
-                onChange={(e) => setMult({ ...mult, [term]: e.target.value })}
+                aria-label="Review price in USDC"
+                inputMode="decimal"
+                style={{ ...inputStyle, border: 'none', padding: 0, fontSize: 22, background: 'transparent' }}
+                value={price}
+                onChange={(e) => setPrice(e.target.value)}
               />
-            </Field>
-          ))}
+              <span style={{ font: `11px ${MONO}`, color: MUTED }}>USDC</span>
+            </div>
+          </Field>
+          <Field label="Genres · comma-separated, up to 5">
+            <input className="ui-input" style={{ ...inputStyle, fontFamily: 'inherit' }} placeholder="indie pop, lo-fi" value={genres} onChange={(e) => setGenres(e.target.value)} />
+          </Field>
+          <Field label="AI-made music">
+            <select className="ui-input" style={inputStyle} value={policy} onChange={(e) => setPolicy(e.target.value)}>
+              {AI_POLICIES.map((a) => (
+                <option key={a} value={a}>
+                  {AI_POLICY_TEXT[a] ?? a}
+                </option>
+              ))}
+            </select>
+          </Field>
         </div>
 
-        <Field label="Payout wallet · where accepted reviews pay" style={{ marginTop: 18, maxWidth: 520 }}>
+        <Field label="Payout wallet · where every decision pays" style={{ marginTop: 18, maxWidth: 520 }}>
           <input className="ui-input" style={inputStyle} value={wallet} onChange={(e) => setWallet(e.target.value)} />
         </Field>
 
@@ -552,18 +750,22 @@ function PlaylistCard({ playlist: p, token, busy, run }: { playlist: CuratorPlay
             onClick={() =>
               run(`save-${p.id}`, async () => {
                 const body: Record<string, unknown> = {
-                  tiers,
-                  term_multipliers: Object.fromEntries(Object.entries(mult).map(([k, v]) => [k, Number(v)])),
+                  review_price: price.trim(),
+                  genres: genres
+                    .split(',')
+                    .map((g) => g.trim())
+                    .filter(Boolean),
+                  ai_policy: policy,
                 }
                 if (wallet && wallet !== p.payout_wallet) body.payout_wallet = wallet
                 await api(token, `/api/v1/curator/playlists/${p.id}`, { method: 'PATCH', body: JSON.stringify(body) })
-                return 'Saved. New prices apply to the next quote; paid submissions keep their price.'
+                return 'Saved. A new price applies to the next quote; paid reviews keep their price.'
               })
             }
           >
             {busy === `save-${p.id}` ? 'Saving…' : 'Save changes'}
           </button>
-          <span style={{ font: `11px ${MONO}`, color: MUTED }}>New prices apply to the next quote. Paid spots keep their price.</span>
+          <span style={{ font: `11px ${MONO}`, color: MUTED }}>One price for every review. A new price applies to the next quote; paid reviews keep theirs.</span>
         </div>
       </div>
     </Panel>
@@ -607,17 +809,21 @@ function CreatePlaylist({ token, busy, run }: { token: string; busy: string | nu
 /** What artists and their agents see about this curator before paying. */
 function PublicRecord({ trust, earned }: { trust: Trust; earned: number }) {
   const c = trust.counts
-  const pct = (v: number | null | undefined) => (v === null || v === undefined ? '—' : `${Math.round(v * 100)}%`)
+  const usefulness = trust.average_feedback_usefulness ?? trust.feedback?.average_usefulness ?? null
+  const rated = trust.feedback_rated ?? trust.feedback?.rated
+  const keptShare = trust.kept_share ?? trust.kept?.kept_share ?? null
+  const refunded = trust.refunded_usdc ?? trust.money?.refunded ?? 0
   return (
     <>
       {c && (
         <StatGrid>
           <Stat label="In review" value={c.in_progress} tone={c.in_progress ? 'warn' : undefined} />
           <Stat label="Accepted" value={c.accepted} />
-          <Stat label="Rejected" value={c.rejected} />
+          <Stat label="Declined" value={c.rejected} />
+          <Stat label="Passed" value={c.cancelled_by_curator ?? 0} />
           <Stat label="Expired" value={c.expired_without_decision} tone={c.expired_without_decision ? 'bad' : undefined} />
-          <Stat label="Earned · net" value={usd(earned)} unit="USDC" tone="ok" />
-          <Stat label="Refunded" value={usd(trust.refunded_usdc ?? 0)} unit="USDC" />
+          <Stat label="Paid to you · net" value={usd(earned)} unit="USDC" tone="ok" />
+          <Stat label="Refunded" value={usd(refunded)} unit="USDC" />
         </StatGrid>
       )}
       <div style={{ display: 'flex', gap: 'clamp(16px,3vw,36px)', flexWrap: 'wrap', marginTop: 16, font: `11px ${MONO}`, letterSpacing: '0.1em', textTransform: 'uppercase', color: MUTED }}>
@@ -631,9 +837,18 @@ function PublicRecord({ trust, earned }: { trust: Trust; earned: number }) {
         <span>
           Expired share <span style={{ color: INK }}>{pct(trust.expired_share)}</span>
         </span>
+        <span>
+          Feedback usefulness <span style={{ color: INK }}>{usefulness === null ? '—' : `${usefulness}/5`}</span>
+          {rated !== undefined && ` · ${rated} rated`}
+        </span>
+        <span>
+          Kept {KEPT_AFTER_DAYS}+ days <span style={{ color: INK }}>{pct(keptShare)}</span>
+        </span>
       </div>
       <p style={{ color: MUTED_2, fontSize: 14, lineHeight: 1.6, margin: '14px 0 0', maxWidth: '52em' }}>
-        {trust.note} Artists see this on your playlists and quotes before they pay. Letting reviews expire counts against you.{' '}
+        {trust.note} Artists see this on your playlists and quotes before they pay. Letting reviews expire counts against you; so does
+        removing tracks you accepted within {KEPT_AFTER_DAYS} days. Rates and averages stay hidden until there is enough history to mean
+        something.{' '}
         {trust.profile_url && (
           <a className="ui-link" href={trust.profile_url} target="_blank" rel="noreferrer">
             Public profile ↗

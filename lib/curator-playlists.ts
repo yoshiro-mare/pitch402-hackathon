@@ -2,6 +2,7 @@ import { getAddress, isAddress } from 'viem'
 import { serializePricing } from '@/lib/pricing'
 import { cycleEnd } from '@/lib/cycle'
 import { listPlaylists, spotsRemaining, type Playlist } from '@/lib/store'
+import { serializeAiPolicy, serializeVetting } from '@/lib/listing'
 
 /** Playlists a curator owns. */
 export async function curatorPlaylists(curatorId: string): Promise<Playlist[]> {
@@ -17,9 +18,13 @@ export function serializeCuratorPlaylist(base: string, p: Playlist) {
     cycle_started_at: p.cycleStartedAt,
     cycle_ends_at: cycleEnd(p),
     status: p.status,
+    slots_remaining: spotsRemaining(p),
     spots_remaining: spotsRemaining(p),
     payout_wallet: p.curatorWallet,
     pricing: serializePricing(p.pricing),
+    genres: p.genres,
+    ai_policy: serializeAiPolicy(p.aiPolicy),
+    vetting: serializeVetting(p),
     spotify: {
       connected: p.spotifyConnectedAt !== null,
       playlist_url: p.spotifyPlaylistUrl,

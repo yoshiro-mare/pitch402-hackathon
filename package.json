@@ -14,7 +14,8 @@
     "test:trust": "node --experimental-transform-types --import ./scripts/lib/ts-alias.mjs scripts/trust-unit.ts",
     "test:cycles": "node --experimental-transform-types --import ./scripts/lib/ts-alias.mjs scripts/cycle-unit.ts",
     "agent:setup": "node --env-file=.env.local agent/setup-wallet.ts",
-    "agent:buy": "node --env-file=.env.local agent/buy-spot.ts"
+    "agent:buy": "node --env-file=.env.local agent/buy-spot.ts",
+    "test:feedback": "node --experimental-transform-types --import ./scripts/lib/ts-alias.mjs scripts/feedback-unit.ts"
   },
   "dependencies": {
     "@privy-io/node": "^0.34.0",

@@ -2,10 +2,11 @@ import { type NextRequest } from 'next/server'
 import { baseUrl } from '@/lib/http'
 import {
   CYCLE_DAYS,
+  DEFAULT_REVIEW_PRICE,
+  FEEDBACK_RULES,
+  KEPT_AFTER_DAYS,
+  REVIEW_WINDOW_HOURS,
   SPOTS_PER_CYCLE,
-  TERM_CYCLES,
-  TERM_MULTIPLIERS,
-  TIERS,
   WAITLIST_PRIORITY_HOURS,
 } from '@/config/pitch402.config'
 
@@ -21,70 +22,78 @@ export const dynamic = 'force-dynamic'
  * one: it teaches an agent to *build* Pitch402. This teaches an agent to buy
  * from it, and assumes nothing about who is running it.
  *
- * Served rather than committed so the prices in it are the prices the API
- * charges, always.
+ * Served rather than committed so the rules in it are the rules the API
+ * enforces, always.
  */
 export async function GET(req: NextRequest) {
   const base = baseUrl(req)
-  const tiers = TIERS.map((t) => `| ${t.from === t.to ? t.from : `${t.from}-${t.to}`} | ${t.price} |`).join('\n')
-  const terms = Object.entries(TERM_MULTIPLIERS).map(([t, m]) => `${t} = ${m}x`).join(', ')
 
   const body = `---
 name: pitch402-buy
-description: Pitch a song to a curator's Spotify playlist by paying for a refundable review with USDC over x402. Use when asked to pitch a song to a playlist, submit a track to a curator, or buy a Pitch402 spot. Requires a wallet with USDC on Base Sepolia.
+description: Pitch a song to a curator's Spotify playlist by paying for a review with USDC over x402. The curator accepts (the track is added to their playlist) or declines with written feedback. Use when asked to pitch a song to a playlist or submit a track to a curator. Requires a wallet with USDC on Base Sepolia.
 ---
 
 # Pitching a track on Pitch402
 
-Pitch402 sells reviews for numbered positions on a curator-owned Spotify
-playlist. Lower spot numbers cost more. **Paying buys a review, not a
-placement.** The USDC is held in the PitchEscrow contract. The curator is paid
-only if they accept the track and it is verified on their playlist within 72
-hours. A rejection, or no verified placement by the deadline, refunds the
-wallet that paid, in full.
+Pitch402 sells **reviews** from curators who own Spotify playlists. **Paying buys
+a decision with feedback, not a placement.** The USDC is held in the PitchEscrow
+contract. Within ${REVIEW_WINDOW_HOURS} hours the curator either:
 
-There is **no account, no API key and no signup**. The only requirement is a
-wallet that can sign EIP-712 and holds USDC on Base Sepolia. No ETH is needed —
-the x402 facilitator pays the gas, because the buyer signs an authorization
-rather than sending a transaction.
+- **accepts**, with a short note: the track is added to their own playlist, or
+- **declines**, with at least ${FEEDBACK_RULES.declineMinWords} words of feedback and a fit rating from 1 to 5.
+
+The curator is paid the same either way. If they make no decision within ${REVIEW_WINDOW_HOURS}
+hours, or pass without reviewing, the wallet that paid is refunded in full.
+
+There is **no account, no API key and no signup**. You need a wallet that can sign
+EIP-712 and holds USDC on Base Sepolia. No ETH is needed: the buyer signs an
+authorization and the server's facilitator pays the gas.
 
 Base URL: ${base}
 
-## Before you spend anything
-
-1. Confirm the track resolves to the song the user meant. Pass \`track_uri\` to the
-   quote endpoint and read back the title and artist:
-
-   \`\`\`
-   GET ${base}/api/v1/playlists/demo/quote?next=1&track_uri=<url-or-uri>
-   \`\`\`
-
-   A track Spotify does not have is rejected here rather than after payment.
-
-2. Confirm the spot is free and check the price. Quotes are free and
-   unauthenticated. **Never assume a price**: each curator sets their own prices
-   per playlist and can change them at any time, and the quote is the authority.
-
-3. If the user did not name a spot, use \`?next=1\` for the cheapest free one, and
-   tell them which spot and price you are about to commit to before you pay.
-
-## Buying
+## 1. Pick curators
 
 \`\`\`
-POST ${base}/api/v1/playlists/{playlist}/spots/{n}?term=cycle&network=base-sepolia
-Body: {"track_uri": "spotify:track:<id>"}
+GET ${base}/api/v1/playlists?genre=<genre>&vetted=1&ai_usage=<none|assisted|generated>
+\`\`\`
+
+For each candidate, read the quote (step 2). Tell the user, for each curator:
+the price, the genres, the follower count, and \`curator_trust\`: accepted and
+declined counts, and once \`label\` is \`established\`, the acceptance rate, median
+response time, how useful artists rated the feedback, and the share of accepted
+tracks still on the playlist ${KEPT_AFTER_DAYS} days later. If \`label\` is \`new\`, say there
+is little history. Never present the record as a promise of acceptance.
+
+## 2. Quote, and confirm the track
+
+\`\`\`
+GET ${base}/api/v1/playlists/{playlist}/quote?next=1&track_uri=<url-or-uri>
+\`\`\`
+
+Read back the title and artist so you know the URI is the song the user meant.
+**Never assume a price**: each curator sets one flat review price (default
+${DEFAULT_REVIEW_PRICE} USDC) and can change it; the quote is the authority. Tell the user the price
+before paying.
+
+Check \`ai_policy\`. If the user's track was made with AI, say how
+(\`assisted\` or \`generated\`) and do not pitch it to a playlist whose policy
+excludes it. Never misstate AI use to get past a policy.
+
+## 3. Pay
+
+\`\`\`
+POST {next_action.url from the quote}
+Body: {"track_uri": "spotify:track:<id>", "ai_usage": "none|assisted|generated"}
 \`\`\`
 
 With no payment attached this returns **HTTP 402** with x402 payment
 requirements in the \`payment-required\` header. Its \`payTo\` is the escrow
 contract. Sign an EIP-3009 \`transferWithAuthorization\` and retry with the
-payment header. You get 201 and a **submission** in status \`pending_review\`,
-with a \`deadline\` and an \`escrow\` block naming the contract and review id.
+payment header. You get 201 and a **submission** in status \`pending_review\`
+with a \`deadline\`.
 
 - network: \`eip155:84532\` (Base Sepolia)
 - asset: \`0x036CbD53842c5426634e7929541eC2318f3dCF7e\` (USDC, 6 decimals)
-
-### Runnable client
 
 \`\`\`ts
 // npm i viem @x402/fetch @x402/evm
@@ -93,113 +102,88 @@ import { x402Client, wrapFetchWithPayment } from '@x402/fetch'
 import { registerExactEvmScheme } from '@x402/evm/exact/client'
 
 const account = privateKeyToAccount(process.env.BUYER_PRIVATE_KEY as \`0x\${string}\`)
-
 const client = new x402Client()
-// The client default cap is $1. Set it from the quoted price or spots above the
-// cheapest tier are refused before the request leaves the process.
+// The client default cap is $1. Set it from the quoted price.
 client.setSpendControls({ maxAmountPerPayment: '$<quoted price>' })
-// Without an explicit network list the scheme registers eip155:* and will sign
-// on whatever chain a server names.
+// Pin the chain, or the scheme will sign on whatever chain a server names.
 registerExactEvmScheme(client, { signer: account, networks: ['eip155:84532'] })
 
-const res = await wrapFetchWithPayment(fetch, client)(
-  '${base}/api/v1/playlists/demo/spots/<n>?term=cycle&network=base-sepolia',
-  { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ track_uri: '<uri>' }) },
-)
+const res = await wrapFetchWithPayment(fetch, client)('<next_action.url>', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ track_uri: '<uri>', ai_usage: 'none' }),
+})
 \`\`\`
 
-The settlement transaction hash is in the \`payment-response\` header on the way
-back. The escrow opens in the same request; \`GET submission_url\` shows its
-transaction.
-
-## After paying
+## 4. After paying
 
 Poll \`GET ${base}/api/v1/submissions/{id}\` (no more than every few minutes).
-\`status\` is one of:
+\`status\`:
 
-- \`pending_review\` — waiting for the curator
-- \`accepted\` — the curator said yes; escrow releases once the track is verified
-- \`placed\` — on the playlist; the curator was paid
-- \`rejected\` — the curator said no; you were refunded onchain
-- \`expired\` — no verified placement by the deadline; you were refunded
-- \`completed\` — placed for the whole paid term, which has ended
+- \`pending_review\`: waiting for the curator
+- \`accepted\`: the curator said yes and was paid. \`decision.feedback\` is their
+  note; \`spotify.status\` is \`placed\` once the track is on their playlist.
+- \`declined\`: the curator said no and was paid. \`decision.feedback\` and
+  \`decision.fit_rating\` are what the artist paid for: give them to the user in full.
+- \`cancelled\`: the curator passed without reviewing; refunded in full
+- \`expired\`: no decision by the deadline; refunded in full
 
-A placed submission carries \`term_status\`: when its term ends, when the
-curator's playlist was last checked, and \`removed_early_at\` if the track was
-taken off before its term ended. Report that to the user if it is set; there is
-no refund for it, it is a public mark against the curator.
+The feedback is provably what the curator committed to when paid:
+\`keccak256(utf8(decision.hash_preimage)) == decision.feedback_hash\`, and that
+hash is in the \`ReviewDecided\` event of \`escrow.close_tx\`.
 
-If the curator added the track by hand, anyone may \`POST {submission_url}/verify\`
-to have Pitch402 check the playlist and release the escrow.
+### Rate the feedback
+
+Once decided, rate how useful the feedback was, 1 to 5. Ask the user, or judge
+it yourself if they delegated that to you. Sign
+\`decision.rate.message\` (with \`<usefulness>\` filled in) using personal_sign
+from the wallet that paid, then:
+
+\`\`\`
+POST ${base}/api/v1/submissions/{id}/rate
+{"usefulness": 4, "signature": "0x…"}
+\`\`\`
+
+Ratings feed every curator's public record, so other artists know whose
+feedback is worth paying for.
 
 Your refund does not depend on Pitch402: after the deadline anyone can call
 \`refund(review_id)\` on the escrow contract.
 
-## Prices
-
-| Spot | USDC |
-|------|------|
-${tiers}
-
-Term multipliers: ${terms}. There are ${SPOTS_PER_CYCLE} spots per cycle. The price
-is snapshotted at payment and a paid spot is never repriced.
-
-A cycle is a fixed ${CYCLE_DAYS} days. Terms cover ${TERM_CYCLES.cycle}, ${TERM_CYCLES['3m']} or ${TERM_CYCLES['1y']} cycles
-(cycle, 3m, 1y), counted from the cycle the placement is verified in, and run
-to the end of the last one. Bought late in a cycle, a \`cycle\` term is short:
-tell the user \`term_ends_at_if_placed_now\` from the quote before paying.
-
-## Check the curator first
-
-Quotes carry \`curator_trust\`. Tell the user the curator's record before paying:
-accepted / rejected / expired counts, and the rates once \`label\` is
-\`established\`. If \`label\` is \`new\`, say so: there is little history.
-Never present the record as a promise of acceptance.
-
 ## Report back
 
-- the spot number and what it cost, held in escrow
-- the submission URL and its deadline
-- that the curator decides; a rejection is refunded
+- the curator, the price paid (held in escrow), the submission URL and deadline
+- once decided: accept or decline, the full feedback, and the fit rating
 - the payment transaction, at https://sepolia.basescan.org/tx/<hash>
 
 ## Failure modes worth handling
 
-- **409 spot_taken** — someone bought it first. The body carries
-  \`next_free_spot\` and its price. Ask before buying a different spot; the user
-  chose that number for a reason.
-- **400 track_not_found** — Spotify has no such track. Do not retry; fix the URI.
-- **402 settlement_unavailable_on_network** — you selected a network with no
-  facilitator. Use \`base-sepolia\`.
-- **409 cycle_full** — every spot is taken. Offer to join the free waitlist
-  for the next cycle: \`POST {playlist}/waitlist\` with \`wallet\` (the wallet
-  you will pay from) and \`track_uri\`. Nothing is charged to join. When the
-  next cycle opens, that wallet has ${WAITLIST_PRIORITY_HOURS} hours to buy first.
-- **409 waitlist_priority** — the cycle just opened and its first
-  ${WAITLIST_PRIORITY_HOURS} hours belong to its waitlist. You were not charged. Retry after
-  \`open_to_everyone_at\`.
-- **409 cycle_changed** — a new cycle opened mid-purchase. You were not
-  charged. Quote again.
-- **503 curator_wallet_missing** — the playlist cannot take reviews yet. Nothing
-  was charged.
-- **Status \`rejected\` or \`expired\`** — the money is already back in the
-  paying wallet. Do not retry the same playlist unless the user asks.
+- **400 ai_usage_required / ai_policy_mismatch**: the playlist's AI policy. Nothing was charged.
+- **400 track_not_found**: Spotify has no such track. Fix the URI; do not retry.
+- **409 spot_taken**: another buyer took that slot. Every slot costs the same; quote \`?next=1\` again.
+- **409 cycle_full**: all ${SPOTS_PER_CYCLE} review slots of this ${CYCLE_DAYS}-day cycle are taken. Offer the free
+  waitlist: \`POST {playlist}/waitlist\` with \`wallet\` and \`track_uri\`. That wallet
+  gets the first ${WAITLIST_PRIORITY_HOURS} hours of the next cycle.
+- **409 waitlist_priority**: the first ${WAITLIST_PRIORITY_HOURS} hours of a new cycle belong to its
+  waitlist. You were not charged. Retry after \`open_to_everyone_at\`.
+- **409 cycle_changed**: a new cycle opened mid-purchase. Not charged. Quote again.
+- **402 settlement_unavailable_on_network**: use \`base-sepolia\`.
+- **503 curator_wallet_missing**: the playlist cannot take reviews yet. Not charged.
 
 ## Do not tell the user
 
-- that paying guarantees placement. It buys a review; the curator decides.
-- that a spot guarantees streams, saves or algorithmic placement. An accepted
-  track gets a numbered position on one playlist for a term, nothing more.
+- that paying guarantees placement. It buys a decision with feedback.
+- that an accepted track gets streams, saves or algorithmic placement, or stays
+  on the playlist for any set time. How long it stays is the curator's choice.
 - that this is a Spotify editorial playlist. It is a curator's own playlist.
-- any play count. The Spotify Web API attributes no plays or royalties to a
-  playlist, so nobody has that number, including us.
+- any play count. The Spotify Web API attributes no plays to a playlist, so
+  nobody has that number, including us.
 
 ## More
 
-- ${base}/llms.txt — the full API in prose
-- ${base}/agents — integration guide
-- ${base}/.well-known/agent.json — machine-readable
+- ${base}/llms.txt: the full API in prose
+- ${base}/agents: integration guide
+- ${base}/.well-known/agent.json: machine-readable
 `
 
   return new Response(body, {

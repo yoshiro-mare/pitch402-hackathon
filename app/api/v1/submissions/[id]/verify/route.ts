@@ -7,9 +7,9 @@ import { feeFor } from '@/lib/fees'
 export const dynamic = 'force-dynamic'
 
 /**
- * Check the curator's playlist and release the escrow if the track is on it.
- * Anyone may call this, the artist's agent included: the answer comes from
- * Spotify, not from the caller.
+ * Is the accepted track on the curator's playlist right now? Anyone may call
+ * this, the artist's agent included: the answer comes from Spotify, not from
+ * the caller. Payment never depends on it; it feeds the public "kept" record.
  */
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
 

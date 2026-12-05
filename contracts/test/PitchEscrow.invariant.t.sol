@@ -22,8 +22,10 @@ contract EscrowHandler is Test {
     uint256 internal nonce;
 
     uint256 public ghostDeposited;
-    /// @dev Gross amount of released reviews; always ghostCuratorPaid + ghostFees.
-    uint256 public ghostReleased;
+    /// @dev Gross amount of decided reviews; always ghostCuratorPaid + ghostFees.
+    uint256 public ghostDecided;
+    uint256 public ghostAcceptedCount;
+    uint256 public ghostRejectedCount;
     uint256 public ghostCuratorPaid;
     uint256 public ghostFees;
     uint256 public ghostRefunded;
@@ -73,26 +75,36 @@ contract EscrowHandler is Test {
         calls[this.open.selector]++;
     }
 
-    function release(uint256 seed) external {
+    /// @dev Operator records an accept or a reject before the deadline; both pay the curator minus the fee.
+    function decide(uint256 seed, bool accepted, bytes32 feedbackHash) external {
         (bool found, bytes32 id) = _findPending(seed, true);
         if (!found) return;
+        if (feedbackHash == bytes32(0)) feedbackHash = keccak256(abi.encode(seed));
         PitchEscrow.Review memory r = escrow.getReview(id);
         uint256 curatorBefore = usdc.balanceOf(r.curator);
         uint256 feeBefore = usdc.balanceOf(feeRecipient);
+        uint256 artistBefore = usdc.balanceOf(r.artist);
         vm.prank(operator);
-        escrow.release(id);
+        escrow.decide(id, accepted, feedbackHash);
         uint256 curatorPaid = usdc.balanceOf(r.curator) - curatorBefore;
         uint256 fee = usdc.balanceOf(feeRecipient) - feeBefore;
-        // Payout uses the rate snapshotted at open, whatever setFee did since.
+        // Payout uses the rate snapshotted at open, whatever setFee did since, and ignores the outcome.
         assertEq(fee, (uint256(r.amount) * r.feeBps) / 10_000, "fee uses snapshot");
-        assertEq(curatorPaid + fee, r.amount, "release splits amount exactly");
-        ghostReleased += r.amount;
+        assertEq(curatorPaid + fee, r.amount, "decide splits amount exactly");
+        assertEq(usdc.balanceOf(r.artist), artistBefore, "decide never pays the artist");
+        PitchEscrow.Review memory after_ = escrow.getReview(id);
+        assertEq(uint8(after_.status), uint8(PitchEscrow.Status.Decided));
+        assertEq(after_.accepted, accepted);
+        ghostDecided += r.amount;
         ghostCuratorPaid += curatorPaid;
         ghostFees += fee;
-        calls[this.release.selector]++;
+        if (accepted) ghostAcceptedCount++;
+        else ghostRejectedCount++;
+        calls[this.decide.selector]++;
     }
 
-    function reject(uint256 seed, bool byCurator) external {
+    /// @dev Curator or operator cancels a Pending review at any time; artist is refunded in full.
+    function cancel(uint256 seed, bool byCurator) external {
         if (ids.length == 0) return;
         bytes32 id;
         bool found;
@@ -106,9 +118,9 @@ contract EscrowHandler is Test {
         if (!found) return;
         PitchEscrow.Review memory r = escrow.getReview(id);
         vm.prank(byCurator ? r.curator : operator);
-        escrow.reject(id);
+        escrow.cancel(id);
         ghostRefunded += r.amount;
-        calls[this.reject.selector]++;
+        calls[this.cancel.selector]++;
     }
 
     function refund(uint256 seed, address caller) external {
@@ -144,7 +156,7 @@ contract EscrowHandler is Test {
         calls[this.warp.selector]++;
     }
 
-    /// @param beforeDeadline true: find a review still releasable; false: find one already refundable.
+    /// @param beforeDeadline true: find a review still decidable; false: find one already refundable.
     function _findPending(uint256 seed, bool beforeDeadline) internal view returns (bool, bytes32) {
         uint256 n = ids.length;
         for (uint256 i; i < n; ++i) {
@@ -173,6 +185,26 @@ contract PitchEscrowInvariantTest is StdInvariant, Test {
         targetContract(address(handler));
     }
 
+    /// @dev Settled reviews are terminal: Decided reviews never flip, `accepted` is only ever set on Decided,
+    ///      and the number of Decided reviews matches what the handler recorded.
+    function invariant_statusConsistency() public view {
+        uint256 decidedCount;
+        uint256 acceptedCount;
+        uint256 n = handler.idsLength();
+        for (uint256 i; i < n; ++i) {
+            PitchEscrow.Review memory r = escrow.getReview(handler.ids(i));
+            assertTrue(r.status != PitchEscrow.Status.None, "opened id never returns to None");
+            if (r.status == PitchEscrow.Status.Decided) {
+                decidedCount++;
+                if (r.accepted) acceptedCount++;
+            } else {
+                assertFalse(r.accepted, "accepted only on Decided");
+            }
+        }
+        assertEq(decidedCount, handler.ghostAcceptedCount() + handler.ghostRejectedCount());
+        assertEq(acceptedCount, handler.ghostAcceptedCount());
+    }
+
     /// @dev totalHeld equals the exact sum of Pending amounts (no drift either way).
     function invariant_totalHeldEqualsSumOfPending() public view {
         uint256 sum;
@@ -190,21 +222,21 @@ contract PitchEscrowInvariantTest is StdInvariant, Test {
     }
 
     /// @dev Custody conservation: every unit that came in is either still here or left through a tracked exit
-    ///      (curator payout, platform fee, artist refund, sweep).
+    ///      (curator payout on decide, platform fee, artist refund on cancel/expiry, sweep).
     function invariant_conservation() public view {
         assertEq(
             usdc.balanceOf(address(escrow)),
             handler.ghostDeposited() - handler.ghostCuratorPaid() - handler.ghostFees() - handler.ghostRefunded()
                 - handler.ghostSwept()
         );
-        assertEq(handler.ghostReleased(), handler.ghostCuratorPaid() + handler.ghostFees());
+        assertEq(handler.ghostDecided(), handler.ghostCuratorPaid() + handler.ghostFees());
         assertEq(usdc.balanceOf(handler.sink()), handler.ghostSwept());
         assertEq(usdc.balanceOf(handler.feeRecipient()), handler.ghostFees());
     }
 
-    /// @dev Fee is bounded by MAX_FEE_BPS of everything released, and every Pending snapshot is within bounds.
+    /// @dev Fee is bounded by MAX_FEE_BPS of everything decided, and every Pending snapshot is within bounds.
     function invariant_feeBounded() public view {
-        assertLe(handler.ghostFees() * 10_000, handler.ghostReleased() * escrow.MAX_FEE_BPS());
+        assertLe(handler.ghostFees() * 10_000, handler.ghostDecided() * escrow.MAX_FEE_BPS());
         assertLe(escrow.feeBps(), escrow.MAX_FEE_BPS());
         uint256 n = handler.idsLength();
         for (uint256 i; i < n; ++i) {

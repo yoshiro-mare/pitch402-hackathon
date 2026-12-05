@@ -31,19 +31,3 @@ export const MONO = 'var(--font-mono), ui-monospace, monospace'
 export const GUTTER = '0 clamp(18px,3vw,40px)'
 export const MAX_W = 1320
 
-/**
- * Tier colour keyed off the price rather than the spot number, because tiers
- * are editable per cycle. Shared by the landing grid and the console grid.
- */
-export function tierStyle(price: string): { bg: string; fg: string } {
-  switch (price) {
-    case '10':
-      return { bg: INK, fg: BG }
-    case '5':
-      return { bg: ACCENT, fg: '#FFFFFF' }
-    case '3':
-      return { bg: `color-mix(in oklch, ${ACCENT} 36%, ${BG})`, fg: INK }
-    default:
-      return { bg: LINE, fg: INK }
-  }
-}

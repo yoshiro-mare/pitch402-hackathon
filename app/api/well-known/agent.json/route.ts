@@ -6,11 +6,15 @@ import {
   ESCROW_ADDRESS,
   REVIEW_WINDOW_HOURS,
   CYCLE_DAYS,
-  TERM_CYCLES,
+  DEFAULT_PRICING,
+  FEEDBACK_RULES,
+  KEPT_AFTER_DAYS,
+  MIN_CURATOR_FOLLOWERS,
   WAITLIST_PRIORITY_HOURS,
 } from '@/config/pitch402.config'
 import { baseUrl, json } from '@/lib/http'
-import { publicTerms, storageBackend } from '@/lib/store'
+import { storageBackend } from '@/lib/store'
+import { serializePricing } from '@/lib/pricing'
 import { networkSummaries } from '@/lib/networks'
 import { currentFee } from '@/lib/fees'
 
@@ -19,15 +23,14 @@ export const dynamic = 'force-dynamic'
 // Served at /.well-known/agent.json via a rewrite in next.config.mjs.
 export async function GET(req: NextRequest) {
   const base = baseUrl(req)
-  const { tiers, termMultipliers } = publicTerms()
   // Read from the escrow contract (feeBps), not configuration.
   const fee = await currentFee()
 
   return json({
     name: 'Pitch402',
     description:
-      'Agent-native paid playlist pitching. A curator opens a 100-spot playlist; an artist or agent buys a numbered spot with USDC and the track is added to the curator-owned Spotify playlist.',
-    version: '0.1.0',
+      'Agent-native playlist pitching. An artist or their agent pays a curator for a review with USDC over x402. The curator accepts (the track is added to their own Spotify playlist) or declines with written feedback, and is paid either way. No decision in time refunds the artist in full.',
+    version: '3.0.0',
     url: base,
     documentation: `${base}/llms.txt`,
     integration_guide: `${base}/agents`,
@@ -42,43 +45,47 @@ export async function GET(req: NextRequest) {
       note: 'Settlement is live on base-sepolia only. Other networks are advertised for coverage; a buy selecting one returns 402 settlement_unavailable_on_network.',
     },
     review: {
-      model: 'refundable_review',
+      model: 'pay_for_review',
       window_hours: REVIEW_WINDOW_HOURS,
       escrow_contract: ESCROW_ADDRESS,
       escrow_chain: 'eip155:84532',
-      note: 'Payment buys a review, not a guaranteed placement. USDC is held in escrow and released to the curator only when the track is verified on their playlist before the deadline; otherwise it is refunded to the paying wallet. After the deadline anyone can call refund(review_id) on the contract.',
+      curator_paid_for: 'a valid decision, accept or decline',
+      decline_requires: { feedback_min_words: FEEDBACK_RULES.declineMinWords, fit_rating: `${FEEDBACK_RULES.fitMin}-${FEEDBACK_RULES.fitMax}` },
+      accept_requires: { note_min_words: FEEDBACK_RULES.acceptMinWords },
+      on_accept: 'the track is added to the curator-owned Spotify playlist',
+      refunded_in_full_if: ['no decision within the window', 'the curator passes without reviewing'],
+      feedback_proof: 'keccak256 of the feedback is recorded in the ReviewDecided event of the payout transaction',
+      note: 'Payment buys a decision with feedback, not a placement. After the deadline anyone can call refund(review_id) on the contract.',
     },
     pricing: {
-      currency: 'USDC',
-      spots_per_cycle: SPOTS_PER_CYCLE,
-      tiers,
-      term_multipliers: termMultipliers,
-      note: 'Defaults. Each curator sets prices per playlist: read GET /api/v1/playlists/{id} or a quote before paying. Price is snapshotted at payment. A paid spot is never repriced.',
+      ...serializePricing(DEFAULT_PRICING),
+      note: 'Default. Each curator sets one flat review price per playlist: read GET /api/v1/playlists/{id} or a quote before paying. Snapshotted at payment, never repriced.',
     },
     cycles: {
       length_days: CYCLE_DAYS,
-      term_cycles: TERM_CYCLES,
+      review_slots_per_cycle: SPOTS_PER_CYCLE,
       waitlist_priority_hours: WAITLIST_PRIORITY_HOURS,
-      note: 'Cycles are a fixed length. A term runs from the cycle its placement is verified in to the end of the last cycle it covers; 3m and 1y placements keep their spot number across cycles. When a cycle is full, its next cycle has a free waitlist. Early removal by a curator is recorded on the submission, not refunded.',
+      note: 'A cycle is a fixed length with a fixed number of review slots. Slot numbers are ids, not playlist positions. When a cycle is full, its next cycle has a free waitlist.',
+    },
+    curator_selection: {
+      filters: '/api/v1/playlists?genre=&vetted=1&ai_usage=',
+      min_followers_for_vetted: MIN_CURATOR_FOLLOWERS,
+      trust_signals: ['acceptance rate', 'median response time', 'expired share', 'feedback usefulness rated by paying artists', `share of accepted tracks still on the playlist after ${KEPT_AFTER_DAYS} days`],
+      ai_policies: ['open', 'disclosed', 'no_generated', 'no_ai'],
     },
     endpoints: [
-      { method: 'GET', path: '/api/v1/playlists', description: 'List open playlist cycles.' },
-      { method: 'GET', path: '/api/v1/playlists/{id}', description: 'Playlist detail, tiers, sold spots.' },
-      {
-        method: 'GET',
-        path: '/api/v1/playlists/{id}/quote?spot=N',
-        description: 'Quote one spot. Returns the next free spot if that one is taken.',
-      },
+      { method: 'GET', path: '/api/v1/playlists', description: 'List playlists. Filters: ?genre=, ?vetted=1, ?ai_usage=.' },
+      { method: 'GET', path: '/api/v1/playlists/{id}', description: 'Playlist detail: review price, genres, AI policy, vetting, curator record.' },
       {
         method: 'GET',
         path: '/api/v1/playlists/{id}/quote?next=1',
-        description: 'Quote the next free spot.',
+        description: 'Quote a review on the next free slot, with the curator record and the buy URL.',
       },
       {
         method: 'POST',
         path: '/api/v1/playlists/{id}/spots/{n}',
         description:
-          'Pay for a review of a spot. x402 gated; payTo is the escrow contract. Returns a submission in pending_review with its deadline.',
+          'Pay for a review. x402 gated; payTo is the escrow contract. Body { track_uri, ai_usage }. Returns a submission in pending_review with its deadline.',
       },
       {
         method: 'GET',
@@ -100,29 +107,38 @@ export async function GET(req: NextRequest) {
       {
         method: 'GET',
         path: '/api/v1/submissions/{id}',
-        description: 'Submission status, deadline, and every escrow transaction. /api/v1/receipts/{id} is a v1 alias.',
+        description: 'Submission status, decision and feedback, deadline, and every escrow transaction. /api/v1/receipts/{id} is an alias.',
+      },
+      {
+        method: 'POST',
+        path: '/api/v1/submissions/{id}/rate',
+        description: 'The paying wallet rates the feedback 1-5, once: { usefulness, signature } over decision.rate.message.',
       },
       {
         method: 'POST',
         path: '/api/v1/submissions/{id}/verify',
-        description:
-          'Anyone. Reads the curator playlist and releases the escrow if the track is on it. On a placed submission it runs a term check instead: is the track still there?',
+        description: 'Anyone. Is the accepted track on the curator playlist now? Feeds the public kept record; payment never depends on it.',
       },
       {
         method: 'POST',
         path: '/api/v1/submissions/{id}/accept',
-        description: 'Curator of this playlist only (Bearer session or agent key). Adds the track to the playlist, verifies it, releases the escrow less the platform fee.',
+        description: 'Curator only (Bearer session or agent key). { note, fit_rating? }. Pays the curator less the platform fee and adds the track to their playlist.',
       },
       {
         method: 'POST',
         path: '/api/v1/submissions/{id}/reject',
-        description: 'Curator of this playlist only (Bearer session or agent key). Refunds the artist onchain and frees the spot.',
+        description: 'Curator only. { feedback (20+ words), fit_rating 1-5 }. Pays the curator less the platform fee.',
+      },
+      {
+        method: 'POST',
+        path: '/api/v1/submissions/{id}/cancel',
+        description: 'Curator only. Pass without reviewing; refunds the artist in full onchain and frees the slot.',
       },
       {
         method: 'GET',
         path: '/api/v1/curator/spotify/connect?playlist={id}',
         description:
-          'Curator of this playlist only (Bearer), once. Authorizes Pitch402 to add accepted tracks to their own Spotify playlist and to read it back for verification. Artists and agents never authorize Spotify.',
+          'Curator of this playlist only (Bearer), once. Authorizes Pitch402 to add accepted tracks to their own Spotify playlist and to read it daily for the kept record. Artists and agents never authorize Spotify.',
       },
       {
         method: 'GET',
@@ -138,7 +154,7 @@ export async function GET(req: NextRequest) {
       {
         method: 'PATCH',
         path: '/api/v1/curator/playlists/{id}',
-        description: 'Curator edits name, tier prices and term multipliers. Changing payout_wallet needs a wallet session.',
+        description: 'Curator edits name, review_price, genres and ai_policy. Changing payout_wallet needs a wallet session.',
       },
       {
         method: 'POST',
@@ -156,18 +172,19 @@ export async function GET(req: NextRequest) {
     getting_started: {
       method: 'GET',
       url: `${base}/api/v1/playlists/demo/quote?next=1`,
-      description: 'Quote the next free spot on the demo cycle, then POST to the returned next_action.url.',
+      description: 'Quote a review on the demo playlist, then POST to the returned next_action.url.',
     },
     honesty: [
       'Settlement is verified on Base Sepolia only. HashKey Chain Testnet is listed for network coverage; no facilitator is confirmed for it.',
       'Curator-owned playlists only. Never Spotify editorial playlists.',
-      'Payment buys a review, never a guaranteed placement. Rejected and expired reviews are refunded in full onchain.',
-      'The curator is paid only after Pitch402 reads the track back from their playlist. Never on our own record of having added it.',
+      'Payment buys a decision with feedback, never a guaranteed placement. The curator is paid the same to accept or decline.',
+      'Reviews with no decision in time, or that the curator passes on, are refunded in full onchain.',
+      'Nobody pays for how long a track stays on a playlist. Pitch402 records whether accepted tracks were kept, and moves no money for it.',
       'No stream counts or royalty figures. The Spotify Web API does not expose playlist-attributed plays.',
       'No guaranteed algorithmic streams.',
       storageBackend() === 'memory'
         ? 'This instance stores sales in memory. They are lost when it restarts, and it must not be run as more than one instance.'
-        : 'Sales are stored in Postgres, and a unique constraint on (playlist, cycle, spot) makes selling one spot twice impossible.',
+        : 'Sales are stored in Postgres, and a unique index on (playlist, cycle, slot) makes selling one review slot twice impossible.',
     ],
   })
 }

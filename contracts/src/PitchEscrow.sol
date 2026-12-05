@@ -7,37 +7,43 @@ import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 
-/// @title PitchEscrow
-/// @notice Escrow for Pitch402 paid reviews. An artist pays USDC for a refundable review. The curator is
-///         paid only if the operator confirms acceptance + verified placement before the deadline. A
-///         rejection, or no outcome by the deadline, refunds the artist in full.
-///         A platform fee (basis points, snapshotted per review at `open`) is taken ONLY on release.
-///         Refunds never pay a fee.
+/// @title PitchEscrow (v3)
+/// @notice Escrow for Pitch402 paid reviews. An artist pays USDC for a REVIEW, not for a placement. The curator
+///         is paid for a valid DECISION, accept or reject, recorded by the operator before the deadline. If the
+///         review cannot be validly done it is cancelled and the artist is refunded in full; if nobody decides
+///         by the deadline, anyone can refund the artist in full.
+///         A platform fee (basis points, snapshotted per review at `open`) is taken ONLY on `decide`, for both
+///         outcomes. Refunds (cancel or expiry) never pay a fee.
 /// @dev USDC arrives by x402 `exact` (EIP-3009 transferWithAuthorization) straight to this contract with no
 ///      callback. The operator then calls `open` to allocate part of the unallocated balance to a review.
 ///      `totalHeld` tracks allocated funds so that `open` and `sweep` can never touch money owed to a review.
+///      Feedback rules (accept: a note; reject: >= 20 words + fit rating) are validated offchain by the operator;
+///      onchain only a non-zero `feedbackHash` commitment is required.
 ///      Transition table:
-///        open    : operator           None    -> Pending   (needs unallocated >= amount)
-///        release : operator           Pending -> Released  (only while now <= deadline), pays curator - fee
-///        reject  : curator | operator Pending -> Refunded  (any time while Pending),     pays artist
-///        refund  : anyone             Pending -> Refunded  (only once now > deadline),   pays artist
+///        open   : operator           None    -> Pending   (needs unallocated >= amount)
+///        decide : operator           Pending -> Decided   (only while now <= deadline), pays curator - fee
+///        cancel : curator | operator Pending -> Refunded  (any time while Pending),     pays artist in full
+///        refund : anyone             Pending -> Refunded  (only once now > deadline),   pays artist in full
+///      `decide` and `refund` can never both be possible: the deadline second belongs to `decide`.
 contract PitchEscrow is Ownable2Step, ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     enum Status {
         None,
         Pending,
-        Released,
+        Decided,
         Refunded
     }
 
     enum RefundReason {
-        Rejected,
+        Cancelled,
         Expired
     }
 
-    /// @dev Packed into two slots: (artist, amount) and (curator, deadline, status, feeBps).
+    /// @dev Packed into two slots: (artist 20B, amount 12B) = 32 bytes and
+    ///      (curator 20B, deadline 5B, status 1B, feeBps 2B, accepted 1B) = 29 bytes.
     ///      `feeBps` is the fee rate snapshotted at `open`; later `setFee` calls never change it.
+    ///      `accepted` is meaningful only when `status == Decided` (false otherwise).
     struct Review {
         address artist;
         uint96 amount;
@@ -45,7 +51,11 @@ contract PitchEscrow is Ownable2Step, ReentrancyGuard {
         uint40 deadline;
         Status status;
         uint16 feeBps;
+        bool accepted;
     }
+
+    /// @notice Contract version, so offchain code can tell deployments apart. v3 = pay-for-review.
+    string public constant VERSION = "3";
 
     /// @notice Longest review window `open` accepts, measured from the open block.
     uint256 public constant MAX_REVIEW_WINDOW = 30 days;
@@ -59,7 +69,7 @@ contract PitchEscrow is Ownable2Step, ReentrancyGuard {
     uint256 public totalHeld;
     /// @notice Platform fee in basis points applied to reviews opened from now on.
     uint16 public feeBps;
-    /// @notice Receives the fee on release. Read at release time (not snapshotted) so a blocked
+    /// @notice Receives the fee on decide. Read at decide time (not snapshotted) so a blocked
     ///         recipient can be replaced without stranding open reviews.
     address public feeRecipient;
 
@@ -68,7 +78,14 @@ contract PitchEscrow is Ownable2Step, ReentrancyGuard {
     event ReviewOpened(
         bytes32 indexed id, address indexed artist, address indexed curator, uint96 amount, uint40 deadline
     );
-    event ReviewReleased(bytes32 indexed id, address indexed curator, uint96 curatorAmount, uint96 fee);
+    event ReviewDecided(
+        bytes32 indexed id,
+        address indexed curator,
+        bool indexed accepted,
+        bytes32 feedbackHash,
+        uint96 curatorAmount,
+        uint96 fee
+    );
     event ReviewRefunded(bytes32 indexed id, address indexed artist, uint96 amount, RefundReason reason);
     event OperatorUpdated(address indexed previousOperator, address indexed newOperator);
     event Swept(address indexed to, uint256 amount);
@@ -87,6 +104,7 @@ contract PitchEscrow is Ownable2Step, ReentrancyGuard {
     error NothingToSweep();
     error RenounceDisabled();
     error FeeTooHigh(uint16 feeBps);
+    error EmptyFeedback(bytes32 id);
 
     modifier onlyOperator() {
         if (msg.sender != operator) revert NotOperator();
@@ -121,21 +139,31 @@ contract PitchEscrow is Ownable2Step, ReentrancyGuard {
         if (available < amount) revert InsufficientUnallocated(available, amount);
 
         _reviews[id] = Review({
-            artist: artist, amount: amount, curator: curator, deadline: deadline, status: Status.Pending, feeBps: feeBps
+            artist: artist,
+            amount: amount,
+            curator: curator,
+            deadline: deadline,
+            status: Status.Pending,
+            feeBps: feeBps,
+            accepted: false
         });
         totalHeld += amount;
 
         emit ReviewOpened(id, artist, curator, amount, deadline);
     }
 
-    /// @notice Pay the curator after acceptance + verified placement. Only up to and including the deadline.
-    ///         The fee uses the rate snapshotted at `open` and rounds down, in the curator's favour.
-    function release(bytes32 id) external nonReentrant onlyOperator {
+    /// @notice Record the curator's decision and pay the curator for the review, whether `accepted` or not.
+    ///         Only up to and including the deadline. The fee uses the rate snapshotted at `open` and rounds
+    ///         down, in the curator's favour.
+    /// @param feedbackHash Commitment to the curator's written feedback (validated offchain). Must be non-zero.
+    function decide(bytes32 id, bool accepted, bytes32 feedbackHash) external nonReentrant onlyOperator {
         Review storage r = _reviews[id];
         if (r.status != Status.Pending) revert NotPending(id);
         if (block.timestamp > r.deadline) revert DeadlinePassed(id);
+        if (feedbackHash == bytes32(0)) revert EmptyFeedback(id);
 
-        r.status = Status.Released;
+        r.status = Status.Decided;
+        r.accepted = accepted;
         uint96 amount = r.amount;
         address curator = r.curator;
         // amount < 2^96 and feeBps <= MAX_FEE_BPS < BPS_DENOMINATOR, so fee < amount and fits uint96.
@@ -144,22 +172,24 @@ contract PitchEscrow is Ownable2Step, ReentrancyGuard {
         address recipient = feeRecipient;
         totalHeld -= amount;
 
-        emit ReviewReleased(id, curator, curatorAmount, fee);
+        emit ReviewDecided(id, curator, accepted, feedbackHash, curatorAmount, fee);
         if (fee != 0) usdc.safeTransfer(recipient, fee);
         usdc.safeTransfer(curator, curatorAmount);
     }
 
     // ---------------------------------------------------------------- refunds
 
-    /// @notice Curator (or operator on their behalf) declines the review. Artist is refunded in full.
-    function reject(bytes32 id) external nonReentrant {
+    /// @notice Cancel a review that cannot be validly done (curator declines to review at all, track
+    ///         unavailable, invalid decision). Curator or operator, any time while Pending. Artist is refunded in
+    ///         full; no fee.
+    function cancel(bytes32 id) external nonReentrant {
         Review storage r = _reviews[id];
         if (r.status != Status.Pending) revert NotPending(id);
         if (msg.sender != r.curator && msg.sender != operator) revert NotCuratorOrOperator();
-        _refund(id, r, RefundReason.Rejected);
+        _refund(id, r, RefundReason.Cancelled);
     }
 
-    /// @notice Permissionless refund once the deadline has passed with no release.
+    /// @notice Permissionless refund once the deadline has passed with no decision.
     function refund(bytes32 id) external nonReentrant {
         Review storage r = _reviews[id];
         if (r.status != Status.Pending) revert NotPending(id);
@@ -185,7 +215,7 @@ contract PitchEscrow is Ownable2Step, ReentrancyGuard {
         operator = newOperator;
     }
 
-    /// @notice Set the fee for reviews opened from now on, and the recipient for all future releases.
+    /// @notice Set the fee for reviews opened from now on, and the recipient for all future decisions.
     function setFee(uint16 feeBps_, address feeRecipient_) external onlyOwner {
         _setFee(feeBps_, feeRecipient_);
     }

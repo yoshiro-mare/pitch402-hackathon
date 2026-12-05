@@ -1,77 +1,49 @@
 /**
  * Pitch402 configuration.
  *
- * Everything a curator can change per cycle lives here. Tiers and term
- * multipliers are editable without redeploying any contract: the contract
- * stores what was actually paid, this file only decides what to quote next.
+ * Everything a curator can change per cycle lives here or on their playlist.
+ * Prices are editable without redeploying any contract: the contract stores
+ * what was actually paid, this file only decides what to quote next.
+ *
+ * v3 model (docs/REVIEWS.md): an artist pays for a REVIEW. The curator is paid
+ * for a valid decision, accept or decline. Accepting adds the track to the
+ * curator's own Spotify playlist. Nothing about the price depends on where the
+ * track lands or how long it stays: that would be paying for placement.
  */
-
-export type Term = 'cycle' | '3m' | '1y'
 
 /**
- * Tiers are what a person picks from. Spot numbers stay the unit of inventory —
- * a receipt and the API still talk in numbers — but a buyer chooses a price
- * band and gets the first free spot inside it.
+ * `cycle` is the only term sold since v3. `3m` and `1y` remain in the type so
+ * v2 receipts that bought them still read correctly.
  */
-export type TierId = 'top' | 'front' | 'mid' | 'shelf'
+export type Term = 'cycle' | '3m' | '1y'
 
-export type Tier = {
-  /** stable id a client selects by: ?tier=mid */
-  id: TierId
-  /** human label for the band */
-  label: string
-  /** first spot number in this tier, inclusive */
-  from: number
-  /** last spot number in this tier, inclusive */
-  to: number
-  /** base price in whole USDC, as a decimal string */
-  price: string
-}
+/** Terms a buyer can choose today. */
+export const PURCHASABLE_TERMS: Term[] = ['cycle']
 
-/** Spots in one cycle. Spot numbers are 1..SPOTS_PER_CYCLE. */
+/**
+ * Review slots in one cycle. A curator reviews at most this many submissions
+ * per 30-day cycle; slot numbers are 1..SPOTS_PER_CYCLE. A slot number is an
+ * id, not a playlist position.
+ */
 export const SPOTS_PER_CYCLE = 100
 
 /** USDC has 6 decimals, not 18. */
 export const USDC_DECIMALS = 6
 
-/** Default tier ladder. Editable per cycle. */
-export const TIERS: Tier[] = [
-  { id: 'top', label: 'Top', from: 1, to: 1, price: '10' },
-  { id: 'front', label: 'Front', from: 2, to: 3, price: '5' },
-  { id: 'mid', label: 'Mid', from: 4, to: 10, price: '3' },
-  { id: 'shelf', label: 'Shelf', from: 11, to: 100, price: '1' },
-]
-
-export function isTierId(value: string): value is TierId {
-  return TIERS.some((t) => t.id === value)
-}
-
-export function tierById(id: TierId): Tier {
-  const tier = TIERS.find((t) => t.id === id)
-  if (!tier) throw new Error(`no tier configured with id ${id}`)
-  return tier
-}
-
-/** Term multipliers. Editable per cycle. */
-export const TERM_MULTIPLIERS: Record<Term, number> = {
-  cycle: 1,
-  '3m': 3,
-  '1y': 10,
-}
+/** Default price of one review, in whole USDC, until the curator sets their own. */
+export const DEFAULT_REVIEW_PRICE = '2'
 
 export const DEFAULT_TERM: Term = 'cycle'
 
 /**
- * A cycle is a fixed 30 days from the moment it opens. Buys close early when
- * every spot is taken, but placements run to the cycle's end date either way.
- * See docs/CYCLES.md.
+ * A cycle is a fixed 30 days from the moment it opens. Review slots reset each
+ * cycle; buys close early when every slot is taken. See docs/CYCLES.md.
  */
 export const CYCLE_DAYS = 30
 
 /**
- * How many cycles each term covers. The price multipliers (1x, 3x, 10x) are
- * what a curator charges; this is what the artist gets for it. A 3m or 1y
- * placement keeps its spot number as it rolls into the following cycles.
+ * How many cycles each term covered. Only v2 placements bought 3m or 1y; they
+ * keep their spot number until their term ends.
  */
 export const TERM_CYCLES: Record<Term, number> = {
   cycle: 1,
@@ -107,20 +79,16 @@ export function waitlistPriorityMs(): number {
 }
 
 /**
- * What one playlist charges. Curators edit the price of each tier and the term
- * multipliers; the tier bands (which spots each covers) are fixed so every
- * playlist reads the same way to an agent. Changes apply to the next quote;
- * a paid spot keeps the price it was bought at.
+ * What one playlist charges: a single review price, set by the curator.
+ * Changes apply to the next quote; a paid review keeps the price it was
+ * bought at.
  */
-export type Pricing = { tiers: Tier[]; termMultipliers: Record<Term, number> }
+export type Pricing = { reviewPrice: string }
 
-export const DEFAULT_PRICING: Pricing = { tiers: TIERS, termMultipliers: TERM_MULTIPLIERS }
+export const DEFAULT_PRICING: Pricing = { reviewPrice: DEFAULT_REVIEW_PRICE }
 
-/** Cap on a single tier price, so a typo cannot quote a fortune. */
-export const MAX_TIER_PRICE_USDC = 10_000
-
-/** Cap on a term multiplier. */
-export const MAX_TERM_MULTIPLIER = 100
+/** Cap on a review price, so a typo cannot quote a fortune. */
+export const MAX_REVIEW_PRICE_USDC = 10_000
 
 /** Testnets only. Never mainnet while building. */
 export type NetworkId = 'base-sepolia' | 'hsk-testnet'
@@ -226,8 +194,8 @@ export const PAY_TO = process.env.PITCH402_PAY_TO ?? null
 
 /**
  * The PitchEscrow contract on Base Sepolia. When set, buyers pay the contract
- * instead of PAY_TO: the money is held until the curator accepts and the track
- * is verified on their playlist, or refunded. See docs/ESCROW.md.
+ * instead of PAY_TO: the money is held until the curator makes a valid
+ * decision, or refunded in full. See docs/REVIEWS.md.
  */
 export const ESCROW_ADDRESS = process.env.PITCH402_ESCROW_ADDRESS?.trim() || null
 
@@ -239,8 +207,55 @@ export const ESCROW_ADDRESS = process.env.PITCH402_ESCROW_ADDRESS?.trim() || nul
  */
 export const PLATFORM_FEE_BPS = Number(process.env.PITCH402_PLATFORM_FEE_BPS ?? 1000)
 
-/** How long a curator has to accept and get the track verified before the artist is refunded. */
+/** How long a curator has to decide before the artist is refunded in full. */
 export const REVIEW_WINDOW_HOURS = 72
+
+/**
+ * What makes a decision valid, and therefore paid (docs/REVIEWS.md). A curator
+ * who cannot meet these cancels instead, which refunds the artist in full.
+ */
+export const FEEDBACK_RULES = {
+  /** declining needs real reasons: at least this many words */
+  declineMinWords: 20,
+  /** accepting needs a short note to the artist */
+  acceptMinWords: 3,
+  maxChars: 2000,
+  /** fit rating, 1 (not a fit) to 5 (perfect fit); required to decline */
+  fitMin: 1,
+  fitMax: 5,
+} as const
+
+/**
+ * After a track is accepted and added, the daily check watches it this long,
+ * so the public record can say whether curators keep what they accept.
+ * The curator decides how long a track stays; nobody pays for it.
+ */
+export const KEEP_WATCH_DAYS = 30
+
+/** The "kept" signal: still on the playlist this many days after it was added. */
+export const KEPT_AFTER_DAYS = 7
+
+/**
+ * Curator vetting. A playlist with fewer Spotify followers than this is served
+ * as `meets_minimum: false` so agents can filter it out. It is a label, not a
+ * block: a new curator can still sell reviews, and the buyer sees the number.
+ */
+export const MIN_CURATOR_FOLLOWERS = Number(process.env.PITCH402_MIN_FOLLOWERS ?? 100)
+
+/**
+ * How a playlist treats AI-made music, and how a submission declares it.
+ *   open           any track, disclosed or not
+ *   disclosed      any track, but the submission must state its AI use
+ *   no_generated   no fully AI-generated tracks (assisted is fine); must state
+ *   no_ai          human-made only; must state
+ */
+export type AiPolicy = 'open' | 'disclosed' | 'no_generated' | 'no_ai'
+export const AI_POLICIES: AiPolicy[] = ['open', 'disclosed', 'no_generated', 'no_ai']
+export type AiUsage = 'none' | 'assisted' | 'generated' | 'not_stated'
+export const AI_USAGES: AiUsage[] = ['none', 'assisted', 'generated']
+
+/** Genres a curator can tag a playlist with: free text, normalized, at most this many. */
+export const MAX_GENRES = 5
 
 /**
  * Testing only: shorten the review window to this many minutes so the refund
@@ -255,33 +270,56 @@ export const REVIEW_WINDOW_OVERRIDE_MINUTES = Number(process.env.PITCH402_REVIEW
  */
 export const TRUST_MIN_DECIDED = 10
 
+/** Same rule for the artists' rating of feedback, and for the "kept" share. */
+export const TRUST_MIN_RATED = 5
+export const TRUST_MIN_KEPT_SAMPLE = 5
+
+/**
+ * PitchEscrow v3 (pay for a decision). Filled in at deployment; until then the
+ * entry below reads "pending deployment" and the server refuses to open v3
+ * reviews against a v2 address. See docs/REVIEWS.md.
+ */
+export const ESCROW_V3_ADDRESS = '0x0000000000000000000000000000000000000000'
+export const ESCROW_V3_FROM = '2026-12-05'
+
 /**
  * Every PitchEscrow deployment that has held reviews, newest first, so anyone
  * can recompute a curator's record from onchain events.
  */
 export const ESCROW_DEPLOYMENTS = [
   {
+    address: ESCROW_V3_ADDRESS,
+    version: 3,
+    fee_bps: 1000,
+    from: ESCROW_V3_FROM,
+    note: 'current. The curator is paid for a valid decision, accept or decline; a 10% platform fee is taken on payout',
+    paid_event: 'ReviewDecided(bytes32 indexed id, address indexed curator, bool indexed accepted, bytes32 feedbackHash, uint96 curatorAmount, uint96 fee)',
+    refunded_event: 'ReviewRefunded(bytes32 indexed id, address indexed artist, uint96 amount, uint8 reason)  // 0 cancelled, 1 expired',
+  },
+  {
     address: '0x80E20fCa66bd62E5872d98109715260993EDdb13',
+    version: 2,
     fee_bps: 1000,
     from: '2026-12-04',
-    note: 'current, 10% platform fee',
-    released_event: 'ReviewReleased(bytes32 indexed id, address indexed curator, uint96 curatorAmount, uint96 fee)',
+    until: ESCROW_V3_FROM,
+    note: 'v2, retired. Paid the curator only for a verified placement; every review on it is closed',
+    paid_event: 'ReviewReleased(bytes32 indexed id, address indexed curator, uint96 curatorAmount, uint96 fee)',
+    refunded_event: 'ReviewRefunded(bytes32 indexed id, address indexed artist, uint96 amount, uint8 reason)  // 0 rejected, 1 expired',
   },
   {
     address: '0x3511608cf001a4391c70aa8454b81193247fdaA0',
+    version: 1,
     fee_bps: 0,
     from: '2026-12-03',
     until: '2026-12-04',
     note: 'v1, no fee, retired; every review on it is closed',
     // v1 had no fee, so its release event carries one amount.
-    released_event: 'ReviewReleased(bytes32 indexed id, address indexed curator, uint96 amount)',
+    paid_event: 'ReviewReleased(bytes32 indexed id, address indexed curator, uint96 amount)',
+    refunded_event: 'ReviewRefunded(bytes32 indexed id, address indexed artist, uint96 amount, uint8 reason)  // 0 rejected, 1 expired',
   },
 ] as const
 
-/**
- * Where an accepted review pays out when the playlist has no wallet of its own.
- * Per-curator wallets arrive with curator accounts (step 2).
- */
+/** Where a review pays out when the playlist has no wallet of its own. */
 export const DEFAULT_CURATOR_WALLET = process.env.PITCH402_CURATOR_WALLET?.trim() || null
 
 export function isNetworkId(value: string): value is NetworkId {
@@ -301,8 +339,6 @@ export function isValidTerm(value: string): value is Term {
   return value === 'cycle' || value === '3m' || value === '1y'
 }
 
-export function tierFor(spot: number): Tier {
-  const tier = TIERS.find((t) => spot >= t.from && spot <= t.to)
-  if (!tier) throw new Error(`no tier configured for spot ${spot}`)
-  return tier
+export function isPurchasableTerm(value: string): value is Term {
+  return (PURCHASABLE_TERMS as string[]).includes(value)
 }

@@ -1,235 +1,132 @@
-# Pitch402 — Technical Overview
+# Pitch402: technical overview
 
-**Track: AI-Native Creator Economy & Digital Rights**
+Written for: judges and engineers reviewing the Pitch402 submission.
 
-Pitch402 is priced, machine-readable playlist inventory that an AI agent can buy without a human.
-A curator opens a 100-spot cycle; an artist's agent quotes a spot, pays in USDC over x402 on Base
-Sepolia, and receives a receipt. The placement right is bought at a price both sides agreed in
-advance, and the receipt records exactly what was purchased. HashKey Chain Testnet is quotable as a
-second network.
+Pitch402 is paid playlist pitching an AI agent can complete on its own. An artist's agent pays a
+curator for a **review** with USDC over x402 on Base Sepolia. The money sits in the PitchEscrow contract.
+Within 72 hours the curator accepts (the track is added to their own Spotify playlist) or declines with
+written feedback; either way they are paid, and the feedback's hash goes onchain with the payout.
+Silence refunds the artist, and anyone can trigger that refund onchain.
 
-Why this fits the track: an agent acting for a musician has a wallet and a goal but no commercial rail
-to act on. Existing pitching services are human forms behind logins. Pitch402 turns playlist access
-into an addressable, priced resource — the creator sets the price and keeps the revenue, and the
-purchase produces a durable record of the terms.
+Product rules and the SubmitHub/Groover benchmark: [REVIEWS.md](REVIEWS.md). Money: [ESCROW.md](ESCROW.md).
 
 ---
 
 ## Architecture
 
 ```
-                 ┌──────────────────────────────┐
-  AI agent ─────▶│  Next.js App Router (API)    │
-  or curator UI  │                              │
-                 │  /api/v1/playlists           │  browse
-                 │  /api/v1/playlists/:id/quote │  price
-                 │  /api/v1/.../spots/:n        │  buy   ── x402 gate
-                 │  /api/v1/receipts/:id        │  proof
-                 │  /.well-known/agent.json     │  discovery
-                 │  /llms.txt                   │
-                 └───────┬──────────────┬───────┘
-                         │              │
-              pricing + inventory   @x402/next
-              (config + store)      resource server
-                         │              │
-                         │              ▼
-                         │      x402.org/facilitator
-                         │      verify → settle
-                         │              │
-                         ▼              ▼
-                 receipt record   Base Sepolia (eip155:84532) — settles live
-                 (records the     HashKey Chain Testnet (eip155:133)
-                  network used)   — advertised, no facilitator confirmed
+ artist's agent / browser                     curator / curator's agent
+        │                                              │  SIWE session or agent key
+        ▼                                              ▼
+ ┌──────────────────────────── Next.js 16 App Router ────────────────────────────┐
+ │ discovery   /llms.txt  /.well-known/agent.json  /skill.md                     │
+ │ browse      GET  /api/v1/playlists[?genre&vetted&ai_usage]  /playlists/:id    │
+ │ price       GET  /api/v1/playlists/:id/quote?next=1                           │
+ │ pay         POST /api/v1/playlists/:id/spots/:n ── x402 gate (@x402/next)      │
+ │ follow      GET  /api/v1/submissions/:id      POST …/rate  POST …/verify       │
+ │ decide      POST /api/v1/submissions/:id/accept | reject | cancel  (curator)  │
+ │ record      GET  /api/v1/curators/:id                                         │
+ │ cron        GET  /api/v1/cron/reviews  (expiries, stranded escrow, kept check)│
+ └───────┬───────────────────┬──────────────────────┬────────────────────────────┘
+         │                   │                      │
+  Supabase Postgres    self-hosted x402         Spotify Web API
+  (in-memory locally)  facilitator + operator   (curator's OAuth; append track,
+  slots, submissions,  wallet (viem)            read playlist for the kept check)
+  curators, waitlist         │
+                             ▼
+                 PitchEscrow v3 on Base Sepolia (eip155:84532), USDC
+                 open → decide(accepted, feedbackHash) | cancel | refund
 ```
 
-**Layers**
+## Layers
 
 | Layer | Files | Responsibility |
-| --- | --- | --- |
-| Config | `config/pitch402.config.ts` | Tiers, term multipliers, payment settings. The only file a curator edits to reprice a cycle. |
-| Pricing | `lib/pricing.ts` | Tier lookup and USDC maths in `bigint` at 6 decimals. No floating point touches money. |
-| Inventory | `lib/store.ts` | Spots, sales, receipts. Sale, release and settlement marking. |
-| Payments | `lib/x402.ts` | x402 resource server, facilitator client, EVM exact scheme, settlement hook. Registers only networks that can actually settle. |
-| Networks | `lib/networks.ts` | Network resolution from query or body, and the `accepts` list served in quotes and 402 bodies. |
-| Validation | `lib/track.ts` | Normalises a Spotify track URI, URL or bare id. No network call. |
-| Spotify transport | `lib/spotify.ts` | Curator OAuth, token refresh, and the four Web API calls we make. Tokens live in memory and never leave the server. Speaks both Web API dialects — see below. |
-| Placement | `lib/placement.ts` | Turns a paid spot into a playlist position, records the outcome on the receipt, and removes a track when a payment fails to settle. |
-| API | `app/api/v1/**` | The seven endpoints below. |
-| Demo UI | `app/page.tsx` | Judge-facing page. Reads the same public API an agent uses. |
+|---|---|---|
+| Config | `config/pitch402.config.ts` | Networks, USDC, default review price, feedback rules, cycle length, vetting minimum, AI policies, trust thresholds, escrow deployments |
+| Pricing | `lib/pricing.ts` | One flat price per playlist; USDC maths in `bigint` at 6 decimals |
+| Inventory | `lib/store.ts`, `lib/cycle.ts` | Review slots, submissions, rollover, waitlist, the kept check. Postgres or memory behind one API |
+| Payments | `lib/x402.ts`, `lib/facilitator.ts` | x402 resource server; self-hosted facilitator that settles with the operator wallet |
+| Escrow | `lib/escrow.ts`, `lib/fees.ts` | `open`, `decide`, `cancel`, `refund` calls; fee read from the contract per review |
+| Reviews | `lib/review.ts`, `lib/feedback.ts` | Decision rules, the feedback hash, accept/decline/cancel/expire, the artist's signed rating |
+| Listing | `lib/listing.ts` | Vetting, genres, AI policy |
+| Trust | `lib/trust.ts` | The curator's public record |
+| Spotify | `lib/spotify.ts`, `lib/placement.ts` | Curator OAuth, append the accepted track, read the playlist back |
+| Curators | `lib/curator.ts`, `lib/curator-playlists.ts` | SIWE sign-in, sessions, agent keys, ownership |
+| Contract | `contracts/src/PitchEscrow.sol` | Holds USDC per review; pays the curator on decision; refunds on cancel or expiry |
+| Buyer agent | `agent/` | Autonomous buyer on a Privy agent wallet with an enclave-enforced spend policy ([PRIVY.md](PRIVY.md)) |
+| UI | `app/` | Landing with a live console, `/curator` dashboard, `/agents` guide. Reads the same public API |
 
-**Design decisions worth calling out**
+## Design decisions worth calling out
 
-- **Price is snapshotted at payment.** The charged amount is stored on the sale and never recomputed.
-  Editing the tiers afterwards cannot reprice a spot someone bought. This is verified by changing a
-  tier live and confirming the existing receipt is unchanged.
-- **Settlement runs after the handler succeeds.** A spot taken mid-request returns `409` before any
-  charge. If settlement fails after verification, the spot is released and the receipt deleted, so
-  inventory is never held against money that did not move.
-- **Exact USDC amounts, not dollar strings.** Payment requirements quote `amount` in USDC's smallest
-  unit with the asset address, so nothing converts between the quoted and charged price.
-- **Every response carries the next action.** Quotes and errors include the exact URL to call next,
-  which is what lets an agent proceed without a human reading documentation.
-- **A network is advertised or settleable, never pretend.** Every quote and 402 lists both chains with
-  an explicit `settlement` field. A chain with no confirmed facilitator returns
-  `settlement_unavailable_on_network` and names what will work, instead of issuing payment
-  requirements no facilitator would honour. An unverified asset address is served as `null`, never a
-  guess — a wrong token address loses funds.
-- **Contract-light by design.** Ownership and payment belong onchain; inventory rules, search and
-  playlist metadata do not. The planned contract is one contract, for receipts.
+- **Paid for the decision, not the outcome.** `decide` pays the same for `accepted = true` or `false`.
+  The operator has no outcome to steer money toward, and the curator has no reason to say yes.
+- **Feedback is validated before money moves, and pinned after.** A decision that breaks the rules
+  (20 words and a fit rating to decline) is refused with no transaction. A valid one sends
+  `keccak256` of its exact text onchain in `ReviewDecided`.
+- **Onchain first, database second.** The server writes the new status only after `decide` confirms, so
+  the API never shows a curator as paid when they were not.
+- **Refunds need nobody.** `refund(id)` is permissionless after the deadline; `cancel(id)` takes the
+  curator's own wallet.
+- **Price is snapshotted at payment** and never recomputed. A curator changing their price never
+  touches a paid review.
+- **The insert is the check.** A unique index on `(playlist_id, holds_cycle, spot)` over the statuses
+  that hold a slot means two agents racing for the same slot cannot both pay: Postgres refuses the
+  second insert and the buy route answers 409 before x402 settles.
+- **Settlement after the handler succeeds.** A request refused for any reason (slot taken, AI policy,
+  cycle full, waitlist priority) is never charged.
+- **Every response names the next call.** Quotes, errors and submissions carry `next_action` or
+  `actions` URLs, so an agent needs no documentation to proceed.
+- **A network is settleable or labeled, never pretended.** HashKey Chain Testnet is listed with
+  `settlement: unavailable` and a `null` asset rather than a guessed address.
 
----
+## The flow, as an agent sees it
 
-## Key features
-
-- 100 numbered spots per cycle, priced by position.
-- Tier ladder and term multipliers editable per cycle without redeploying anything.
-- Price snapshotting, so a paid spot is never repriced.
-- Taken-spot handling that answers with the next free spot, its price and its buy URL.
-- x402 payment gating on Base Sepolia with the public facilitator.
-- Multi-network quoting: Base Sepolia and HashKey Chain Testnet, chosen per request, priced identically
-  in USDC units, with the chosen network recorded on the receipt.
-- Receipts addressable by URL, recording amount, term, track, time and settlement state.
-- Agent discovery through `/.well-known/agent.json` and `/llms.txt`.
-- A demo payment mode for evaluation without a wallet, clearly labelled as such in its own receipts.
-
----
-
-## Agent API
-
-| Method | Path | Notes |
-| --- | --- | --- |
-| `GET` | `/api/v1/playlists` | Open cycles with next free spot and price |
-| `GET` | `/api/v1/playlists/:id` | Tiers, multipliers, sold spots, payment settings |
-| `GET` | `/api/v1/playlists/:id/quote?spot=N` | Price one spot; `409` plus the next free spot if taken |
-| `GET` | `/api/v1/playlists/:id/quote?next=1` | Price the next free spot |
-| `GET` | `/api/v1/playlists/:id/quote?next=1&network=hsk-testnet` | Same quote, priced for a chosen network |
-| `POST` | `/api/v1/playlists/:id/spots/:n` | Buy. `402` unpaid, `201` paid, `409` taken |
-| `GET` | `/api/v1/receipts/:id` | Receipt for a purchase |
-| `GET` | `/.well-known/agent.json` | Service, pricing and endpoint description |
-| `GET` | `/llms.txt` | Same, in prose, for crawling agents |
-
-**Buy request**
-
-```http
-POST /api/v1/playlists/demo/spots/2?term=3m
-content-type: application/json
-
-{ "track_uri": "spotify:track:4cOdK2wGLETKBW3PvgPWqT", "buyer": "agent-id" }
+```bash
+GET  /api/v1/playlists?genre=lo-fi&vetted=1&ai_usage=none   # pick a curator
+GET  /api/v1/playlists/lofi-mornings/quote?next=1           # price, record, next_action.url
+POST /api/v1/playlists/lofi-mornings/spots/12               # → 402 + payment-required header
+POST /api/v1/playlists/lofi-mornings/spots/12  + X-PAYMENT  # → 201 submission, pending_review
+GET  /api/v1/submissions/rcpt_…                             # poll: accepted | declined | cancelled | expired
+POST /api/v1/submissions/rcpt_…/rate { usefulness, signature }
 ```
 
-`track_uri` accepts a Spotify URI, an `open.spotify.com` URL, or a bare 22-character track id. `term`
-and `network` may be sent in the query string or the body; for paid requests the query string is
-authoritative, because the price is settled before the body is read. Sending both with conflicting
-values returns `400`.
+## Spotify
 
-### Networks
+The curator connects once with OAuth. Pitch402 refuses a playlist the connecting account does not own,
+which is what makes "ownership proven" true. On accept, the track is appended to the end of the
+playlist. The daily cron reads each connected playlist once and records whether accepted tracks are
+still there (the kept check). Artists never touch Spotify.
 
-| Network | id | CAIP-2 | Chain id | Asset | Settlement |
-| --- | --- | --- | --- | --- | --- |
-| Base Sepolia (default) | `base-sepolia` | `eip155:84532` | 84532 | USDC `0x036CbD…F7e`, verified onchain | Live via `x402.org/facilitator` |
-| HashKey Chain Testnet | `hsk-testnet` | `eip155:133` | 133 | TBD — `null`, none verified | None confirmed |
+Spotify renamed the playlist endpoints for Development Mode apps in February 2026 (`/items` instead of
+`/tracks`, `/me/playlists` instead of `/users/{id}/playlists`). `lib/spotify.ts` tries the new spelling,
+falls back on a 404, and caches whichever answered.
 
-Prices are the same USDC amounts on both. Every quote and 402 body carries a `payment.accepts` array
-describing both networks, each with `settlement`, `asset_address`, `asset_address_verified`,
-`facilitator` and the amount due. Receipts carry `payment.network`.
+The Spotify Web API reports no playlist-attributed plays, saves or royalties, so Pitch402 shows none.
+Followers is the one audience number, and it comes straight from the API.
 
-**402 response** carries a `payment-required` header (base64 x402 requirements: scheme `exact`, network
-`eip155:84532`, exact USDC amount, asset address, `payTo`, EIP-712 domain) plus a readable JSON body
-with the quote and the `payment.accepts` array.
+## Built and verified
 
----
+| Piece | State |
+|---|---|
+| PitchEscrow v3 | 102 Foundry tests including invariants; deployed to Base Sepolia (see [ESCROW.md](ESCROW.md#deployments)) |
+| x402 payments | Live on Base Sepolia through the self-hosted facilitator; real USDC payments settled into escrow in v2 |
+| Spotify write | Live: tracks added to the demo curator's real playlist in v2 |
+| Persistence | Supabase in production; migrations 002–005 |
+| Curator accounts | Wallet sign-in, agent keys, per-playlist price, genres, AI policy |
+| Trust record | Acceptance, response time, feedback usefulness, kept share, money; checked against onchain events |
+| Cycles and waitlist | 30-day cycles of 100 review slots, rollover, free waitlist with a 24-hour priority window |
+| Autonomous buyer | `npm run agent:buy` with a Privy agent wallet |
 
-## Pricing
+## Not built
 
-| Spot | Price (USDC) |
-| --- | --- |
-| 1 | 10 |
-| 2–3 | 5 |
-| 4–10 | 3 |
-| 11–100 | 1 |
+- More than one real curator. Spotify's Development Mode caps connected accounts at 5 until extended
+  quota is granted.
+- Notifications (email or webhook) when a decision lands. Agents poll the submission.
+- Estimates from a curator's Spotify for Artists data. If built, they would be labeled "Estimate".
+- Mainnet. Testnets only.
 
-| Term | Multiplier |
-| --- | --- |
-| `cycle` | 1x |
-| `3m` | 3x |
-| `1y` | 10x |
+## Deliberately out of scope
 
-Amount charged = tier price × term multiplier, in USDC (6 decimals). Spot 1 for a year is 100 USDC;
-spot 42 for a cycle is 1 USDC. Both tables live in `config/pitch402.config.ts` and are served to agents
-through the API, so the demo page and `/llms.txt` follow any edit automatically.
-
----
-
-## Built vs roadmap
-
-### Built and verified
-
-- Seven-endpoint agent API with next-action URLs throughout.
-- Tier and term pricing with exact `bigint` USDC maths.
-- Price snapshotting, proven by repricing a tier and confirming a paid receipt is untouched.
-- Inventory rules: taken-spot rejection, next-free-spot lookup, cycle-full state.
-- x402 `402` challenge with signed payment requirements, per-spot and per-term amounts.
-- Base Sepolia USDC address verified onchain by `eth_call` before hardcoding — `symbol()` USDC,
-  `decimals()` 6, EIP-712 `version()` 2. (The address originally planned for this project had no
-  contract on Base Sepolia; it was one character off.)
-- Two-network quoting with per-request selection, validation of unknown and conflicting values, and the
-  network recorded on every receipt. HashKey Chain Testnet chain id 133 and RPC confirmed live.
-- Refusal to charge for a taken spot, and spot release on settlement failure.
-- Demo payment mode, disabled in production by default.
-- Receipts with settlement state, addressable by URL.
-- Judge-facing demo page driven entirely by the public API.
-
-### Not yet done
-
-| Item | Status | What it needs |
-| --- | --- | --- |
-| **HashKey settlement** | Blocked | An x402 facilitator that supports `eip155:133`, plus a testnet stablecoin address verified onchain. Until both exist, the network is advertised and demo-payable only. |
-| **Real x402 settlement** | Wired, unproven | A funded Base Sepolia wallet to run verify → 201 → settle end to end. The `onAfterSettle` hook that writes the transaction hash onto the receipt has not fired against a real payment. |
-| **Spotify OAuth write** | Built, unproven against live Spotify | Curator-only OAuth, refresh-token storage, and `POST /playlists/{id}/tracks` at a computed position on a playlist the curator owns. Artists never authorise. Verified end to end against a stubbed Spotify API; needs real `SPOTIFY_CLIENT_ID`/`SPOTIFY_CLIENT_SECRET` and one curator account to prove against `api.spotify.com`. |
-| **Foundry receipt contract** | Not started | One contract for inventory and receipts. No token, no AMM. Unit and fuzz tests, `slither`, then Base Sepolia. |
-| **Persistent state** | Built, unproven against a live project | Supabase/Postgres behind the same store API, with an in-memory fallback so local dev needs no setup. `unique (playlist_id, cycle, spot)` makes double-selling impossible. Needs one real Supabase project to prove. The contract, when it exists, becomes the source of truth for what was paid. |
-| **Cycle rollover** | Built (v2 step 4) | Fixed 30-day cycles, 3m/1y placements rolling over with their spot number, daily term checks with a public early-removal flag, and a free next-cycle waitlist with a 24-hour priority window. See [CYCLES.md](CYCLES.md). |
-| **Curator dashboard** | Built (v2 steps 2–5) | `/curator`: wallet sign-in, review queue, prices, Spotify connect, agent keys, cycle end dates, and the curator's own public record. Estimates only from curator-uploaded Spotify for Artists data, always labelled as estimates (not built). |
-| **Trust signals** | Built (v2 step 5) | Public curator record: acceptance, response time, money reviewed/released/refunded, each review linked to its escrow transactions. Rates only after 10 decided reviews. See [TRUST.md](TRUST.md). |
-
-### Why the unique constraint, not a check
-
-`isTaken()` then `sellSpot()` is check-then-act, and two agents can pass the check before either
-writes. In memory that window is small; across Vercel instances it is wide open. The `spots` table
-carries `unique (playlist_id, cycle, spot)`, so the insert is the check — one buyer wins, the loser
-gets Postgres error `23505`, and `lib/store.ts` turns that into `SpotTakenError`, which the buy
-route answers with 409 *before* x402 settles. The in-memory backend keeps the old check, which is
-sound for a single process.
-
-### Two Spotify API dialects
-
-Spotify's February 2026 changes renamed the playlist endpoints for Development Mode apps, and every
-Development Mode app was migrated on 9 March 2026. Extended Quota Mode apps kept the old spelling:
-
-| Development Mode (all new apps) | Extended Quota Mode |
-| --- | --- |
-| `POST /me/playlists` | `POST /users/{id}/playlists` |
-| `POST /playlists/{id}/items` | `POST /playlists/{id}/tracks` |
-| `DELETE /playlists/{id}/items`, body key `items` | `DELETE /playlists/{id}/tracks`, body key `tracks` |
-| playlist object field `items.total` | playlist object field `tracks.total` |
-
-An app cannot tell which mode it is in from a token, and making the developer declare it is one more
-thing to get wrong. `lib/spotify.ts` tries the modern spelling first, falls back on a 404, and caches
-whichever answered, so a single process makes at most one wasted request. Both paths are exercised
-in testing.
-
-### Honest limit on network coverage
-
-HashKey Chain Testnet is listed to meet the hackathon's chain requirement. Live facilitator settlement
-is verified on Base Sepolia only. No facilitator is confirmed for chain 133 — `x402.org/facilitator`
-advertised `eip155:84532` and Solana when checked on 2026-09-20 — and no testnet stablecoin address for
-chain 133 could be verified onchain, so the asset is served as `null` rather than guessed. Demo
-payments work on the network and receipts record it; nothing settles there.
-
-### Deliberately out of scope
-
-No token. No AMM. No mainnet deployment of any kind, HashKey mainnet included. No Tempo, no Ethereum
-mainnet. No scraping of Spotify. No stream-count or royalty claims —
-the Spotify Web API exposes no playlist-attributed plays, so any number of that kind would be invented.
-No claims about editorial playlists or algorithmic reach: this sells a spot on a named curator's own
-playlist, and nothing more.
+No token. No AMM. No mainnet of any kind, HashKey mainnet included. No Tempo, no Ethereum mainnet. No
+scraping of Spotify. No stream counts or royalty claims. No editorial playlists, and no promise of
+algorithmic streams: an artist pays for a named curator's decision on their own playlist, nothing more.

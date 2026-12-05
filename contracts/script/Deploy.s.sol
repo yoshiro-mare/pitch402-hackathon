@@ -39,6 +39,7 @@ contract Deploy is Script {
         vm.stopBroadcast();
 
         console2.log("PitchEscrow", address(escrow));
+        console2.log("version", escrow.VERSION());
         console2.log("owner", owner);
         console2.log("operator", operator);
         console2.log("usdc", USDC_BASE_SEPOLIA);

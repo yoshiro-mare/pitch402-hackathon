@@ -1,19 +1,23 @@
 /**
- * The paid-review lifecycle. See docs/ESCROW.md.
+ * The paid-review lifecycle, v3. See docs/REVIEWS.md.
  *
- *   pay ──> pending_review ──accept──> accepted ──verify──> placed      (escrow released to the curator)
- *                │                        │
- *                └──reject / deadline─────┴──────────────> rejected | expired  (escrow refunded to the artist)
+ *   pay ──> pending_review ──accept (note)──────────────> accepted   curator paid, track added to their playlist
+ *                │          ──decline (feedback + fit)──> declined   curator paid, artist gets the feedback
+ *                │          ──curator passes────────────> cancelled  artist refunded in full
+ *                └──────────no decision by the deadline─> expired    artist refunded in full
  *
- * Two rules shape everything here:
+ * Three rules shape everything here:
  *
- * 1. The curator is only paid for a placement we have seen. Release happens
- *    after reading the curator's playlist and finding the track on it, never on
- *    our own record of having added it.
- * 2. The artist's refund never depends on this file. After the deadline anyone
+ * 1. The curator is paid for a decision, never for a placement. Accept and
+ *    decline pay the same, so saying yes is not the way to get paid. This is
+ *    what SubmitHub and Groover do, and what keeps this pay-for-review rather
+ *    than pay-for-placement.
+ * 2. A decision is only valid with real feedback (lib/feedback.ts). Its hash
+ *    goes onchain in the same transaction that pays the curator.
+ * 3. The artist's refund never depends on this file. After the deadline anyone
  *    can call refund() on the contract. The server does it too, so nobody has to.
  */
-import { type Address } from 'viem'
+import { type Address, type Hex } from 'viem'
 import {
   DEFAULT_CURATOR_WALLET,
   ESCROW_ADDRESS,
@@ -23,19 +27,21 @@ import {
 } from '@/config/pitch402.config'
 import {
   EscrowError,
+  cancelReview,
+  decideReview,
   escrowEnabled,
   escrowId,
   explorerTx,
   getReview,
   openReview,
+  readClient,
   refundReview,
-  rejectReview,
-  releaseReview,
 } from '@/lib/escrow'
-import { checkTerm, serializeTerm, termCycles } from '@/lib/cycle'
+import { checkTerm, serializeTerm } from '@/lib/cycle'
+import { feedbackHash, feedbackPreimage, parseDecision, ratingMessage, type DecisionInput } from '@/lib/feedback'
 import { payoutSplit, type Fee } from '@/lib/fees'
-import { placeTrack, serializePlacement, unplaceTrack } from '@/lib/placement'
-import { SpotifyError, getConnection, playlistHasTrack, serializeTrack, type SpotifyTrack } from '@/lib/spotify'
+import { placeTrack, serializePlacement } from '@/lib/placement'
+import { SpotifyError, serializeTrack, type SpotifyTrack } from '@/lib/spotify'
 import {
   getPlaylist,
   getReceipt,
@@ -144,143 +150,190 @@ function requireStatus(receipt: Receipt, allowed: Receipt['status'][]): void {
 function requireOpenEscrow(receipt: Receipt): void {
   if (escrowEnabled() && !receipt.escrowOpenTx) {
     throw new ReviewError(409, 'escrow_not_open', 'The payment has not been allocated to this review onchain yet.', {
-      hint: 'Retry shortly. Stranded payments are re-opened by POST /api/v1/cron/reviews.',
+      hint: 'Retry shortly. Stranded payments are re-opened by GET /api/v1/cron/reviews.',
       status_reason: receipt.statusReason,
     })
   }
 }
 
-/**
- * The curator says yes. Pitch402 adds the track to their playlist through their
- * Spotify connection, then verifies it, which releases the escrow.
- */
-export async function acceptSubmission(playlist: Playlist, receipt: Receipt) {
-  requireStatus(receipt, ['pending_review', 'accepted'])
+async function requireBeforeDeadline(playlist: Playlist, receipt: Receipt): Promise<void> {
   if (isPastDeadline(receipt)) {
     await expireSubmission(playlist, receipt)
-    throw new ReviewError(409, 'deadline_passed', 'The review window closed; the artist was refunded.')
+    throw new ReviewError(409, 'deadline_passed', 'The review window closed with no decision; the artist was refunded.')
   }
-  requireOpenEscrow(receipt)
-  if (receipt.status === 'pending_review') {
-    await update(receipt, { status: 'accepted', decidedAt: new Date().toISOString() })
-  }
-  if (receipt.placement.status !== 'placed') await placeTrack(playlist, receipt)
-  return verifySubmission(playlist, receipt)
 }
 
-/** The curator says no. The artist is refunded onchain immediately. */
-export async function rejectSubmission(playlist: Playlist, receipt: Receipt, reason: string | null) {
-  requireStatus(receipt, ['pending_review', 'accepted'])
+/**
+ * Record a valid decision and pay the curator for it, accept or decline.
+ * Onchain first: if the payment does not go through, nothing changes here and
+ * the curator can retry. On accept, the track is then added to the playlist.
+ */
+async function decide(playlist: Playlist, receipt: Receipt, d: DecisionInput) {
+  requireStatus(receipt, ['pending_review'])
+  await requireBeforeDeadline(playlist, receipt)
   requireOpenEscrow(receipt)
-  let hash: string | null = null
+
+  const hash = feedbackHash(receipt.id, d)
+  let tx: string | null = null
   if (escrowEnabled()) {
     try {
-      hash = await rejectReview(receipt.id)
+      tx = await decideReview(receipt.id, d.accepted, hash)
+    } catch (err) {
+      throw new ReviewError(502, 'escrow_decide_failed', 'Could not record the decision onchain. Nothing changed; retry.', {
+        detail: describe(err),
+      })
+    }
+  }
+  await update(receipt, {
+    status: d.accepted ? 'accepted' : 'declined',
+    escrowCloseTx: tx,
+    decidedAt: new Date().toISOString(),
+    statusReason: null,
+    feedback: { accepted: d.accepted, text: d.text, fitRating: d.fitRating, hash },
+  })
+  // Accepting means the track goes on the playlist now. A Spotify failure is
+  // recorded on the submission and retried by accepting again; it
+  // never undoes the decision, which was paid for.
+  if (d.accepted) await placeTrack(playlist, receipt)
+  return { decided: true, accepted: d.accepted, feedback_hash: hash }
+}
+
+function parsed(accepted: boolean, body: Record<string, unknown>): DecisionInput {
+  const result = parseDecision(accepted, body)
+  if ('error' in result) {
+    throw new ReviewError(400, 'invalid_feedback', result.error, {
+      rules: {
+        decline: { feedback_min_words: result.rules.declineMinWords, fit_rating: `${result.rules.fitMin}-${result.rules.fitMax}, required` },
+        accept: { note_min_words: result.rules.acceptMinWords, fit_rating: 'optional' },
+        max_chars: result.rules.maxChars,
+      },
+    })
+  }
+  return result.decision
+}
+
+/** The curator says yes, with a note. They are paid, and the track is added to their playlist. */
+export async function acceptSubmission(playlist: Playlist, receipt: Receipt, body: Record<string, unknown>) {
+  // Already accepted but the Spotify write failed: accepting again retries it, free.
+  if (receipt.status === 'accepted' && receipt.placement.status !== 'placed') {
+    await placeTrack(playlist, receipt)
+    return { decided: true, accepted: true, retried_placement: true }
+  }
+  return decide(playlist, receipt, parsed(true, body))
+}
+
+/** The curator says no, with written feedback and a fit rating. They are paid for the review. */
+export async function rejectSubmission(playlist: Playlist, receipt: Receipt, body: Record<string, unknown>) {
+  return decide(playlist, receipt, parsed(false, body))
+}
+
+/**
+ * The curator passes without reviewing (not their genre, a conflict, the
+ * track is unavailable). The artist is refunded in full and the slot freed.
+ */
+export async function cancelSubmission(playlist: Playlist, receipt: Receipt, reason: string | null) {
+  requireStatus(receipt, ['pending_review'])
+  requireOpenEscrow(receipt)
+  let tx: string | null = null
+  if (escrowEnabled()) {
+    try {
+      tx = await cancelReview(receipt.id)
     } catch (err) {
       throw new ReviewError(502, 'escrow_refund_failed', 'Could not refund the artist onchain. Nothing changed.', {
         detail: describe(err),
       })
     }
   }
-  if (receipt.placement.status === 'placed') await unplaceTrack(playlist, receipt.trackUri)
   await update(receipt, {
-    status: 'rejected',
-    escrowCloseTx: hash,
+    status: 'cancelled',
+    escrowCloseTx: tx,
     decidedAt: new Date().toISOString(),
-    statusReason: reason ? `rejected by curator: ${reason}` : 'rejected by curator',
+    statusReason: reason ? `cancelled by curator: ${reason}` : 'cancelled by curator before reviewing',
   })
-  return { verified: false }
+  return { cancelled: true, refunded: true }
 }
 
 /**
- * Release the escrow if the track is on the curator's playlist. Anyone may ask:
- * the answer comes from Spotify, not from the caller. A curator who added the
- * track by hand without pressing accept is treated as having accepted.
+ * Is an accepted track still on the curator's playlist? Anyone may ask: the
+ * answer comes from Spotify, not from the caller. Payment never depends on it.
  */
 export async function verifySubmission(playlist: Playlist, receipt: Receipt) {
-  if (receipt.status === 'placed') {
-    // Already paid out. A verify now is a term check: is the track still there?
-    try {
-      return { verified: true, term_check: await checkTerm(playlist, receipt) }
-    } catch (err) {
-      throw new ReviewError(502, 'spotify_unavailable', 'Could not read the playlist from Spotify.', { detail: describe(err) })
-    }
+  if (receipt.status === 'pending_review') {
+    return { checked: false, reason: 'Waiting for the curator’s decision.' }
   }
-  requireStatus(receipt, ['pending_review', 'accepted'])
-  if (isPastDeadline(receipt)) {
-    await expireSubmission(playlist, receipt)
-    throw new ReviewError(409, 'deadline_passed', 'The review window closed; the artist was refunded.')
+  if (receipt.status !== 'accepted' && receipt.status !== 'placed') {
+    return { checked: false, reason: `submission is ${receipt.status}; there is no placement to check` }
   }
-  requireOpenEscrow(receipt)
-
-  const connection = playlist.spotifyPlaylistId ? await getConnection(playlist.id) : null
-  if (!connection || !playlist.spotifyPlaylistId) {
-    throw new ReviewError(409, 'curator_not_connected', 'The curator has not connected Spotify, so placement cannot be verified.', {
-      hint: 'The curator connects once at /api/v1/curator/spotify/connect. Unverified reviews refund at the deadline.',
-    })
-  }
-
-  let present: boolean
   try {
-    present = await playlistHasTrack(connection, playlist.spotifyPlaylistId, receipt.trackUri)
+    return { checked: true, term_check: await checkTerm(playlist, receipt) }
   } catch (err) {
     throw new ReviewError(502, 'spotify_unavailable', 'Could not read the playlist from Spotify.', { detail: describe(err) })
   }
-  if (!present) {
-    return { verified: false, reason: 'The track is not on the curator’s playlist yet.' }
-  }
-
-  let hash: string | null = null
-  if (escrowEnabled()) {
-    try {
-      hash = await releaseReview(receipt.id)
-    } catch (err) {
-      throw new ReviewError(502, 'escrow_release_failed', 'The track is on the playlist but the escrow release failed. Retry verify.', {
-        detail: describe(err),
-      })
-    }
-  }
-  const now = new Date().toISOString()
-  await update(receipt, {
-    status: 'placed',
-    escrowCloseTx: hash,
-    decidedAt: receipt.decidedAt ?? now,
-    statusReason: null,
-    // The paid term starts in the cycle the placement is verified in.
-    lastCycle: playlist.cycle + termCycles(receipt.term) - 1,
-    termCheckedAt: now,
-    termPresent: true,
-  })
-  return { verified: true }
 }
 
 /**
- * Refund a review whose deadline passed. Someone else may already have called
- * refund() onchain, so the contract's own state decides what happened.
+ * The paying artist rates the feedback they got, 1 to 5. Signed by the wallet
+ * that paid, so only the artist (or their agent) can rate, once.
+ */
+export async function rateFeedback(receipt: Receipt, usefulness: unknown, signature: unknown) {
+  requireStatus(receipt, ['accepted', 'declined'])
+  if (receipt.artistRating !== null) {
+    throw new ReviewError(409, 'already_rated', 'This feedback has already been rated.', { rating: receipt.artistRating })
+  }
+  if (typeof usefulness !== 'number' || !Number.isInteger(usefulness) || usefulness < 1 || usefulness > 5) {
+    throw new ReviewError(400, 'invalid_rating', 'usefulness must be a whole number from 1 to 5')
+  }
+  if (typeof signature !== 'string' || !/^0x[0-9a-fA-F]+$/.test(signature)) {
+    throw new ReviewError(400, 'invalid_signature', 'signature must be a 0x hex signature of the rating message', {
+      message: ratingMessage(receipt.id, usefulness),
+    })
+  }
+  if (!receipt.payer) {
+    throw new ReviewError(409, 'payer_unknown', 'The paying wallet is not recorded, so a rating cannot be checked.')
+  }
+  const message = ratingMessage(receipt.id, usefulness)
+  let valid = false
+  try {
+    // Handles plain EOAs and smart-contract wallets (ERC-1271 / ERC-6492).
+    valid = await readClient().verifyMessage({ address: receipt.payer as Address, message, signature: signature as Hex })
+  } catch {
+    valid = false
+  }
+  if (!valid) {
+    throw new ReviewError(403, 'not_the_payer', 'The signature is not from the wallet that paid for this review.', {
+      payer: receipt.payer,
+      message,
+    })
+  }
+  await update(receipt, { artistRating: usefulness, artistRatedAt: new Date().toISOString() })
+  return { rated: true, usefulness }
+}
+
+/**
+ * Refund a review whose deadline passed with no decision. Someone else may
+ * already have called refund() onchain, so the contract's own state decides.
  */
 export async function expireSubmission(playlist: Playlist, receipt: Receipt): Promise<boolean> {
-  if (!['pending_review', 'accepted'].includes(receipt.status) || !isPastDeadline(receipt)) return false
-  let hash: string | null = null
+  if (receipt.status !== 'pending_review' || !isPastDeadline(receipt)) return false
+  let tx: string | null = null
   if (escrowEnabled() && receipt.escrowOpenTx) {
     const onchain = await getReview(receipt.id)
     if (onchain.status === 'pending') {
-      hash = await refundReview(receipt.id)
-    } else if (onchain.status === 'released') {
-      // Released on time but our record missed it.
+      tx = await refundReview(receipt.id)
+    } else if (onchain.status === 'decided') {
+      // Decided on time onchain, but our record of it was lost.
       await update(receipt, {
-        status: 'placed',
-        statusReason: 'release found onchain',
-        lastCycle: receipt.lastCycle ?? playlist.cycle + termCycles(receipt.term) - 1,
+        status: onchain.accepted ? 'accepted' : 'declined',
+        statusReason: 'decision found onchain; its feedback text was not recorded here',
       })
       return false
     }
   }
-  if (receipt.placement.status === 'placed') await unplaceTrack(playlist, receipt.trackUri)
   await update(receipt, {
     status: 'expired',
-    escrowCloseTx: hash,
+    escrowCloseTx: tx,
     decidedAt: new Date().toISOString(),
-    statusReason: "no verified placement before the deadline; artist refunded",
+    statusReason: 'no decision before the deadline; artist refunded in full',
   })
   return true
 }
@@ -327,13 +380,40 @@ export async function loadSubmission(id: string): Promise<{ receipt: Receipt; pl
 // --- serialization ---------------------------------------------------------------
 
 const STATUS_NOTE: Record<Receipt['status'], string> = {
-  pending_review: 'Paid and held in escrow. Waiting for the curator to accept or reject.',
-  accepted: 'The curator accepted. Escrow releases once the track is verified on their playlist.',
-  placed: 'Verified on the curator’s playlist. Escrow released to the curator.',
-  rejected: 'The curator declined. The artist was refunded in full.',
-  expired: 'No verified placement before the deadline. The artist was refunded in full.',
-  completed: 'Placed for its full paid term, which has ended. The spot is free again.',
+  pending_review: 'Paid and held in escrow. Waiting for the curator’s decision.',
+  accepted: 'The curator accepted, with a note, and was paid for the review. The track is added to their playlist.',
+  declined: 'The curator declined, with written feedback and a fit rating, and was paid for the review.',
+  cancelled: 'The curator passed without reviewing. The artist was refunded in full.',
+  expired: 'No decision before the deadline. The artist was refunded in full.',
+  placed: 'v2: verified on the curator’s playlist, escrow released to the curator.',
+  rejected: 'v2: the curator declined and the artist was refunded in full.',
+  completed: 'v2: placed for its full paid term, which has ended.',
   legacy: 'Sold under v1 (paid placement, before escrow).',
+}
+
+function serializeDecision(receipt: Receipt, base: string) {
+  const f = receipt.feedback
+  if (!f) return null
+  return {
+    accepted: f.accepted,
+    feedback: f.text,
+    fit_rating: f.fitRating,
+    feedback_hash: f.hash,
+    hash_preimage: feedbackPreimage(receipt.id, { accepted: f.accepted, text: f.text, fitRating: f.fitRating }),
+    verify_hash: 'keccak256(utf8(hash_preimage)) equals feedback_hash, which is in the ReviewDecided event of escrow.close_tx.',
+    artist_rating: receipt.artistRating,
+    artist_rated_at: receipt.artistRatedAt,
+    rate:
+      receipt.artistRating === null
+        ? {
+            method: 'POST',
+            url: `${base}/api/v1/submissions/${receipt.id}/rate`,
+            who: 'the paying wallet',
+            body: { usefulness: '1-5', signature: 'personal_sign of message, from the wallet that paid' },
+            message: ratingMessage(receipt.id, 0).replace(' 0 out of 5', ' <usefulness> out of 5'),
+          }
+        : null,
+  }
 }
 
 /**
@@ -341,27 +421,32 @@ const STATUS_NOTE: Record<Receipt['status'], string> = {
  * feesFor): the rate read from the escrow contract, not configuration.
  */
 export function serializeSubmission(base: string, receipt: Receipt, playlist: Playlist, track: SpotifyTrack | null, fee: Fee) {
-  const open = receipt.status === 'pending_review' || receipt.status === 'accepted'
+  const pending = receipt.status === 'pending_review'
   const network = networkFor(receipt.network)
+  const url = `${base}/api/v1/submissions/${receipt.id}`
   return {
     submission_id: receipt.id,
     receipt_id: receipt.id,
-    submission_url: `${base}/api/v1/submissions/${receipt.id}`,
+    submission_url: url,
     /** v1 name, kept for clients that read receipt_url */
-    receipt_url: `${base}/api/v1/submissions/${receipt.id}`,
+    receipt_url: url,
     status: receipt.status,
     status_note: STATUS_NOTE[receipt.status],
     status_reason: receipt.statusReason,
     deadline: receipt.deadline,
     decided_at: receipt.decidedAt,
+    decision: serializeDecision(receipt, base),
     playlist_id: receipt.playlistId,
     playlist_name: playlist.name,
     cycle: receipt.cycle,
+    slot: receipt.spot,
+    /** v2 name for slot */
     spot: receipt.spot,
     term: receipt.term,
     term_status: serializeTerm(receipt, playlist),
     track_uri: receipt.trackUri,
     track: track ? serializeTrack(track) : null,
+    ai_usage: receipt.aiUsage,
     amount_paid: receipt.amount,
     amount_paid_atomic: receipt.amountAtomic,
     currency: receipt.currency,
@@ -381,23 +466,34 @@ export function serializeSubmission(base: string, receipt: Receipt, playlist: Pl
       review_id: escrowId(receipt.id),
       curator_wallet: receipt.curatorWallet,
       refund_to: receipt.payer,
-      payout_on_accept: payoutSplit(receipt.amountAtomic, fee),
+      payout_on_decision: payoutSplit(receipt.amountAtomic, fee),
       open_tx: receipt.escrowOpenTx,
       open_tx_url: receipt.escrowOpenTx?.startsWith('0x') ? explorerTx(receipt.escrowOpenTx) : null,
       close_tx: receipt.escrowCloseTx,
       close_tx_url: explorerTx(receipt.escrowCloseTx),
-      note: 'After the deadline, anyone can call refund(review_id) on the contract to return the money to refund_to.',
+      note: 'The curator is paid when they decide, accept or decline. After the deadline with no decision, anyone can call refund(review_id) on the contract to return the money to refund_to.',
     },
     added_at: receipt.addedAt,
     spotify: serializePlacement(receipt.placement, playlist, base, receipt.id),
-    actions: open
+    actions: pending
       ? {
-          verify: { method: 'POST', url: `${base}/api/v1/submissions/${receipt.id}/verify`, who: 'anyone' },
-          accept: { method: 'POST', url: `${base}/api/v1/submissions/${receipt.id}/accept`, who: 'curator' },
-          reject: { method: 'POST', url: `${base}/api/v1/submissions/${receipt.id}/reject`, who: 'curator' },
+          accept: {
+            method: 'POST',
+            url: `${url}/accept`,
+            who: 'curator',
+            body: { note: 'at least 3 words to the artist', fit_rating: 'optional, 1-5' },
+          },
+          reject: {
+            method: 'POST',
+            url: `${url}/reject`,
+            who: 'curator',
+            body: { feedback: 'at least 20 words the artist can use', fit_rating: '1-5, required' },
+          },
+          cancel: { method: 'POST', url: `${url}/cancel`, who: 'curator', note: 'Pass without reviewing; refunds the artist in full.' },
         }
-      : null,
+      : receipt.status === 'accepted' || receipt.status === 'placed'
+        ? { verify: { method: 'POST', url: `${url}/verify`, who: 'anyone', note: 'Checks the curator’s playlist for the track now.' } }
+        : null,
     playlist_url: `${base}/api/v1/playlists/${receipt.playlistId}`,
   }
 }
-

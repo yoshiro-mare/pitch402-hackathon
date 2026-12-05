@@ -96,8 +96,8 @@ export async function GET(req: NextRequest) {
       url: target.url,
       ownerId: target.owner.id,
       followers: target.followers,
-      // Whatever is already on the playlist stays put, and spots are ordered
-      // after it.
+      // Whatever is already on the playlist stays put; accepted tracks are
+      // added at the end.
       baseOffset: target.total,
     })
 
@@ -119,7 +119,7 @@ export async function GET(req: NextRequest) {
         existing_items: target.total,
         created_by_pitch402: intent.attachPlaylistId === null,
       },
-      note: 'Paid spots from now on are written to this playlist. It is the curator’s own playlist, not a Spotify editorial playlist.',
+      note: 'Tracks you accept are added to this playlist. It is your own playlist, not a Spotify editorial playlist. Pitch402 also reads it daily to record whether accepted tracks stay.',
       links: {
         playlist: `${base}/api/v1/playlists/${playlist.id}`,
         quote_next: `${base}/api/v1/playlists/${playlist.id}/quote?next=1`,

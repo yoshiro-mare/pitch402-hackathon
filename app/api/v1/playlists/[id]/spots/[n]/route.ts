@@ -3,11 +3,14 @@ import { withX402 } from '@x402/next'
 import { decodePaymentSignatureHeader } from '@x402/core/http'
 import {
   DEFAULT_TERM,
-  isValidTerm,
+  REVIEW_WINDOW_HOURS,
+  isPurchasableTerm,
   networkFor,
+  type AiUsage,
   type NetworkConfig,
   type Term,
 } from '@/config/pitch402.config'
+import { checkAiUsage } from '@/lib/listing'
 import { baseUrl, error, json } from '@/lib/http'
 import { priceFor, serializePrice, type Price } from '@/lib/pricing'
 import {
@@ -55,15 +58,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
 
   if (!/^\d+$/.test(n)) {
-    return error(400, 'invalid_spot', 'spot must be a whole number', { got: n })
+    return error(400, 'invalid_spot', 'the slot number must be a whole number', { got: n })
   }
   const spot = Number(n)
   if (spot < 1 || spot > playlist.spotsPerCycle) {
-    return error(400, 'invalid_spot', `spot must be between 1 and ${playlist.spotsPerCycle}`, { got: spot })
+    return error(400, 'invalid_spot', `the slot number must be between 1 and ${playlist.spotsPerCycle}`, { got: spot })
   }
 
   if (playlist.status === 'full') {
-    return error(409, 'cycle_full', `every spot in cycle ${playlist.cycle} is taken`, {
+    return error(409, 'cycle_full', `every review slot in cycle ${playlist.cycle} is taken`, {
       cycle: playlist.cycle,
       next_cycle_opens_at: cycleEnd(playlist),
       next_action: {
@@ -91,7 +94,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const queryTerm = req.nextUrl.searchParams.get('term')
   const bodyTerm = body.term === undefined ? null : body.term
   if (bodyTerm !== null && typeof bodyTerm !== 'string') {
-    return error(400, 'invalid_term', 'term must be one of cycle, 3m, 1y', { got: bodyTerm })
+    return error(400, 'invalid_term', 'term must be "cycle"', { got: bodyTerm })
   }
   if (queryTerm !== null && bodyTerm !== null && queryTerm !== bodyTerm) {
     return error(400, 'term_conflict', 'term in the query string and the body disagree', {
@@ -101,10 +104,18 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     })
   }
   const termValue = queryTerm ?? bodyTerm ?? DEFAULT_TERM
-  if (!isValidTerm(termValue)) {
-    return error(400, 'invalid_term', 'term must be one of cycle, 3m, 1y', { got: termValue })
+  if (!isPurchasableTerm(termValue)) {
+    return error(400, 'term_not_offered', 'Only "cycle" is sold. A review buys a decision, not time on the playlist.', {
+      got: termValue,
+      hint: 'Drop term, or send term=cycle. How long an accepted track stays is the curator’s choice, recorded publicly.',
+    })
   }
   const term: Term = termValue
+
+  const ai = checkAiUsage(playlist.aiPolicy, body.ai_usage)
+  if ('code' in ai) {
+    return error(400, ai.code, ai.message, { ai_policy: playlist.aiPolicy, got: body.ai_usage ?? null })
+  }
 
   const resolvedNetwork = resolveNetwork(req.nextUrl.searchParams.get('network'), body.network)
   if ('error' in resolvedNetwork) {
@@ -156,16 +167,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
   }
 
-  // Price snapshot. Stored as paid and never recomputed, so a later tier change
-  // cannot reprice a spot that someone already bought.
-  const price = priceFor(spot, term, playlist.pricing)
+  // Price snapshot. Stored as paid and never recomputed, so a later price
+  // change cannot reprice a review someone already bought.
+  const price = priceFor(playlist.pricing)
 
   // The first hours of a cycle belong to its waitlist. Who is paying is only
   // known once a payment is attached, so the check itself runs in the paid
   // handler, before anything settles.
   const priority = await priorityFor(playlist)
 
-  const purchase = { spot, trackUri, buyer, term, price, network, track, priority }
+  const purchase = { spot, trackUri, buyer, term, price, network, track, priority, aiUsage: ai.usage }
 
   // Escrow pays the curator's wallet on success. Without one there is nobody
   // to pay, so refuse before any money moves.
@@ -200,6 +211,7 @@ type Purchase = {
   /** resolved catalog details, or null when Spotify could not be reached */
   track: SpotifyTrack | null
   priority: Priority
+  aiUsage: AiUsage
 }
 
 /**
@@ -279,7 +291,7 @@ async function paidPost(
           maxTimeoutSeconds: 120,
         },
         resource,
-        description: `Pitch402 spot ${purchase.spot} on "${playlist.name}" (cycle ${playlist.cycle}, term ${purchase.term}, ${purchase.network.name})`,
+        description: `Pitch402 review on "${playlist.name}" (cycle ${playlist.cycle}, slot ${purchase.spot}, ${purchase.network.name})`,
         mimeType: 'application/json',
         unpaidResponseBody: () => ({
           contentType: 'application/json',
@@ -296,7 +308,7 @@ async function paidPost(
             body: {
               error: {
                 code: 'settlement_failed',
-                message: 'Payment did not settle. The spot was released and you were not charged.',
+                message: 'Payment did not settle. The review slot was released and you were not charged.',
                 reason: result.errorReason ?? null,
               },
               ...quoteBody(base, playlist, purchase, address),
@@ -335,6 +347,7 @@ async function settle(base: string, playlist: Playlist, purchase: Purchase, paye
       payer,
       curatorWallet: curatorWalletFor(playlist),
       deadline: reviewDeadline(),
+      aiUsage: purchase.aiUsage,
     })
   } catch (err) {
     if (err instanceof SpotTakenError) {
@@ -349,7 +362,7 @@ async function settle(base: string, playlist: Playlist, purchase: Purchase, paye
     throw err
   }
 
-  // The spot is held for review. Nothing is written to Spotify until the
+  // The slot is held for review. Nothing is written to Spotify unless the
   // curator accepts; the escrow is opened once x402 settles, right after this
   // handler returns.
   return json(
@@ -390,13 +403,13 @@ function takenResponse(base: string, playlist: Playlist, spot: number, term: Ter
   const next = nextFreeSpot(playlist)
   return json(
     {
-      error: { code: 'spot_taken', message: `spot ${spot} is already taken` },
+      error: { code: 'spot_taken', message: `review slot ${spot} is already taken` },
       playlist_id: playlist.id,
       cycle: playlist.cycle,
       spot,
       available: false,
       next_free_spot: next,
-      next_price: next ? serializePrice(priceFor(next, term, playlist.pricing)) : null,
+      next_price: next ? serializePrice(priceFor(playlist.pricing)) : null,
       next_action: next
         ? {
             method: 'POST',
@@ -437,12 +450,13 @@ function quoteBody(base: string, playlist: Playlist, purchase: Purchase, address
     },
     track: purchase.track ? serializeTrack(purchase.track) : null,
     quote_url: `${base}/api/v1/playlists/${playlist.id}/quote?spot=${purchase.spot}&term=${purchase.term}&network=${purchase.network.id}`,
+    ai_usage: purchase.aiUsage,
     review: {
-      model: 'refundable_review',
-      deadline_hours: 72,
-      note: 'You pay for a review, not a guaranteed placement. USDC is held in escrow and released to the curator only if the track is verified on their playlist before the deadline; otherwise it is refunded to the paying wallet.',
+      model: 'pay_for_review',
+      deadline_hours: REVIEW_WINDOW_HOURS,
+      note: 'You pay for a review, not a placement. USDC is held in escrow. The curator is paid when they decide, accept or decline, with written feedback; accepting adds the track to their playlist. No decision within the deadline, or the curator passing, refunds the paying wallet in full.',
     },
-    note: 'Price is snapshotted at payment. A paid spot is never repriced.',
+    note: 'Price is snapshotted at payment. A paid review is never repriced.',
   }
 }
 

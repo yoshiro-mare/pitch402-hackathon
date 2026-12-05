@@ -121,8 +121,9 @@ const NOTES: Record<Fee['source'], string> = {
 }
 
 /**
- * What an accepted review pays out: the curator's share and Pitch402's fee.
- * Same round-down math as PitchEscrow.release. A refund returns the full amount.
+ * What a decided review pays out, accept or decline: the curator's share and
+ * Pitch402's fee. Same round-down math as PitchEscrow.decide. A refund returns
+ * the full amount.
  */
 export function payoutSplit(amountAtomic: string, fee: Fee) {
   const amount = BigInt(amountAtomic)
@@ -133,7 +134,7 @@ export function payoutSplit(amountAtomic: string, fee: Fee) {
     fee_source: fee.source,
     curator: usdc(amount - cut),
     platform_fee: usdc(cut),
-    note: `${NOTES[fee.source]} Taken only when the track is verified and the escrow releases. Rejections and expiries refund the artist in full.`,
+    note: `${NOTES[fee.source]} Paid out when the curator makes a valid decision, accept or decline. A cancelled or expired review refunds the artist in full, with no fee.`,
   }
 }
 

@@ -40,14 +40,15 @@ export async function GET(req: NextRequest) {
     .map((s) => {
       const out = serializeSubmission(base, s, byId.get(s.playlistId)!, tracks.get(s.trackUri) ?? null, fees.get(s.id)!)
       // The list view does not refund lazily; flag what the next read or the cron will expire.
-      const overdue = (s.status === 'pending_review' || s.status === 'accepted') && s.deadline && Date.parse(s.deadline) <= now
+      const overdue = s.status === 'pending_review' && s.deadline && Date.parse(s.deadline) <= now
       return overdue ? { ...out, overdue: true } : out
     })
 
   return json({
     count: submissions.length,
     pending: submissions.filter((s) => s.status === 'pending_review').length,
-    removed_early: submissions.filter((s) => s.term_status.removed_early_at !== null).length,
+    // Accepted tracks the daily check found gone from the playlist (and v2 early removals).
+    removed_from_playlist: rows.filter((s) => s.removedEarlyAt !== null).length,
     submissions,
   })
 }

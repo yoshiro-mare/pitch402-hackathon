@@ -1,18 +1,14 @@
 /**
- * Paying for a spot puts the track on the curator's Spotify playlist. This is
- * where that actually happens.
+ * When a curator accepts a review, the track goes on their Spotify playlist.
+ * This is where that actually happens.
  *
- * Two rules shape everything here:
+ * Never report a placement that did not happen. A decision can be paid and the
+ * Spotify write can still fail (expired token, deleted playlist, bad track
+ * id). The submission then says `failed` with Spotify's own error, and the
+ * write is retried by the curator calling accept again, free.
  *
- * 1. Never report a placement that did not happen. A sale can succeed and the
- *    Spotify write can still fail — expired token, deleted playlist, bad track
- *    id. The receipt then says `failed` with Spotify's own error, and the buy
- *    still returns 201 because the payment was real and the spot is theirs.
- *    Retry with POST /api/v1/receipts/:id/place.
- *
- * 2. Never leave a track on the playlist for money that never moved. An x402
- *    payment is verified before the handler runs but settled after it returns,
- *    so a settlement failure has to undo the placement as well as the sale.
+ * The track is added at the end of the playlist. Since v3 a review buys no
+ * position: where the track sits, and for how long, is the curator's call.
  */
 import {
   SpotifyError,
@@ -23,7 +19,6 @@ import {
   spotifyConfigured,
 } from '@/lib/spotify'
 import {
-  placementIndex,
   setPlacement,
   setSpotifyFollowers,
   type Placement,
@@ -71,19 +66,13 @@ async function attempt(playlist: Playlist, receipt: Receipt): Promise<Placement>
     return skipped('The curator’s Spotify authorization is missing or expired. Reconnect at /api/v1/curator/spotify/connect.')
   }
 
-  const desired = placementIndex(playlist, receipt.spot)
-  let position = desired
-
-  // Read the playlist before inserting. Spotify rejects a position past the
-  // end of the list, and our index is computed from what we believe we placed
-  // — a curator who reorders or deletes tracks by hand makes that belief
-  // stale. Clamping keeps the write working; the ordering is then as close to
-  // spot order as the curator's own edits allow. This call also refreshes the
+  // Append: read the playlist's length first. This read also refreshes the
   // follower count, the one audience number the Web API exposes.
+  let position = playlist.spotifyBaseOffset
   try {
     const remote = await getSpotifyPlaylist(connection, playlist.spotifyPlaylistId)
     await setSpotifyFollowers(playlist.id, remote.followers)
-    position = Math.min(desired, remote.total)
+    position = remote.total
   } catch {
     // Reading is an optimization, not a precondition. Try the insert anyway.
   }
@@ -143,16 +132,16 @@ export function serializePlacement(placement: Placement, playlist: Playlist, bas
     status: placement.status,
     playlist_id: playlist.spotifyPlaylistId,
     playlist_url: playlist.spotifyPlaylistUrl,
-    /** zero-based index in the Spotify playlist, which is not the spot number */
+    /** zero-based index in the Spotify playlist when it was added, not the slot number */
     position: placement.position,
     snapshot_id: placement.snapshotId,
     placed_at: placement.placedAt,
     error: placement.error,
     reason: placement.reason,
-    verify_url: placement.status === 'placed' ? null : `${base}/api/v1/submissions/${receiptId}/verify`,
+    retry: placement.status === 'failed' ? { method: 'POST', url: `${base}/api/v1/submissions/${receiptId}/accept`, who: 'curator', note: 'Accepting again retries the Spotify write. No second payment.' } : null,
     note:
       placement.status === 'placed'
-        ? 'Added to the curator’s own Spotify playlist. Not a Spotify editorial playlist. The Spotify Web API reports no plays, saves, or royalties for a playlist, so none are shown.'
-        : 'Not on the playlist yet. The track is added when the curator accepts; POST verify_url once it is there to release the escrow.',
+        ? 'Added to the curator’s own Spotify playlist when they accepted. Not a Spotify editorial playlist. The Spotify Web API reports no plays, saves, or royalties for a playlist, so none are shown.'
+        : 'Not on the playlist. The track is added only if the curator accepts; payment never depends on it.',
   }
 }

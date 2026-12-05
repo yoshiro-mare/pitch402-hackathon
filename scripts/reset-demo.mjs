@@ -127,10 +127,13 @@ if (!playlist) {
 
 const allRows = await rest(`spots?playlist_id=eq.${playlistId}&select=*&order=spot`)
 const reviewed = allRows.filter((s) => s.escrow_open_tx)
-const open = reviewed.filter((s) => s.status === 'pending_review' || s.status === 'accepted')
+// v3: only a review still waiting for a decision holds money. accepted and
+// declined were paid out at decision time; they keep their slot until the cycle
+// ends and are never rewritten here (they are the curator's public record).
+const open = reviewed.filter((s) => s.status === 'pending_review')
 if (open.length) {
   console.error(`Refusing to reset: ${open.length} review(s) still hold money in escrow (${open.map((s) => s.id).join(', ')}).`)
-  console.error('Accept, reject or let them expire first.')
+  console.error('Accept, decline, cancel or let them expire first.')
   process.exit(1)
 }
 const toClose = reviewed.filter((s) => s.status === 'placed' || s.status === 'legacy')
@@ -212,5 +215,5 @@ if (playlist.status !== 'open') {
 }
 
 const after = await rest(`spots?playlist_id=eq.${playlistId}&select=id,status`)
-const holding = after.filter((s) => ['pending_review', 'accepted', 'placed', 'legacy'].includes(s.status))
-console.log(`\nDone. ${holding.length === 0 ? 'Every spot is free.' : `${holding.length} spot(s) still held.`} ${after.length} reviewed row(s) kept as the curator's record.`)
+const holding = after.filter((s) => ['pending_review', 'accepted', 'declined', 'placed', 'legacy'].includes(s.status))
+console.log(`\nDone. ${holding.length === 0 ? 'Every slot is free.' : `${holding.length} slot(s) still held (decided v3 reviews free theirs when the cycle ends).`} ${after.length} reviewed row(s) kept as the curator's record.`)

@@ -101,23 +101,37 @@ try {
   check('duplicate id refused', (await call('POST', '/api/v1/curator/playlists', { token: session, body: { id, name: 'x' } })).status === 409)
   check('bad id refused', (await call('POST', '/api/v1/curator/playlists', { token: session, body: { id: 'Bad Id!', name: 'x' } })).status === 400)
 
+  const demoBefore = await call('GET', '/api/v1/playlists/demo/quote?next=1')
   const priced = await call('PATCH', `/api/v1/curator/playlists/${id}`, {
     token: session,
-    body: { tiers: { top: '25', shelf: '2.5' }, term_multipliers: { '1y': 8 } },
+    body: { review_price: '3.5', genres: ['Indie Pop', ' lo-fi ', 'indie pop'], ai_policy: 'no_generated' },
   })
-  check('edit prices', priced.status === 200, JSON.stringify(priced.body))
+  check('edit review price, genres and AI policy', priced.status === 200, JSON.stringify(priced.body))
   const q1 = await call('GET', `/api/v1/playlists/${id}/quote?spot=1`)
-  check('public quote uses the new top price', q1.body.price?.amount === '25', JSON.stringify(q1.body.price))
-  const q2 = await call('GET', `/api/v1/playlists/${id}/quote?spot=50&term=1y`)
-  check('public quote applies the new multiplier', q2.body.price?.amount === '20', JSON.stringify(q2.body.price))
-  const demo = await call('GET', '/api/v1/playlists/demo/quote?spot=1')
-  check('other playlists keep their own prices', demo.body.price?.amount === '10', JSON.stringify(demo.body.price))
+  const q2 = await call('GET', `/api/v1/playlists/${id}/quote?spot=50`)
+  check('public quote uses the new flat price on every slot', q1.body.price?.amount === '3.5' && q2.body.price?.amount === '3.5', JSON.stringify([q1.body.price, q2.body.price]))
+  const pubAfter = await call('GET', `/api/v1/playlists/${id}`)
+  check('genres are cleaned: lowercase, trimmed, deduplicated', JSON.stringify(pubAfter.body.genres) === JSON.stringify(['indie pop', 'lo-fi']), JSON.stringify(pubAfter.body.genres))
+  check('the AI policy is public', pubAfter.body.ai_policy?.policy === 'no_generated', JSON.stringify(pubAfter.body.ai_policy))
+  const filtered = await call('GET', '/api/v1/playlists?genre=pop')
+  check('the genre filter finds it by substring', filtered.body.playlists?.some((p) => p.id === id))
+  const noAi = await call('GET', '/api/v1/playlists?ai_usage=generated')
+  check('the ai_usage filter hides playlists that refuse generated tracks', !noAi.body.playlists?.some((p) => p.id === id))
+  const refusedBuy = await call('POST', `/api/v1/playlists/${id}/spots/1`, { body: { track_uri: 'spotify:track:4cOdK2wGLETKBW3PvgPWqT', ai_usage: 'generated' } })
+  check('a generated track is refused before payment', refusedBuy.status === 400 && refusedBuy.body.error?.code === 'ai_policy_mismatch', JSON.stringify(refusedBuy.body).slice(0, 200))
+  const unstated = await call('POST', `/api/v1/playlists/${id}/spots/1`, { body: { track_uri: 'spotify:track:4cOdK2wGLETKBW3PvgPWqT' } })
+  check('this policy needs ai_usage stated', unstated.status === 400 && unstated.body.error?.code === 'ai_usage_required', JSON.stringify(unstated.body).slice(0, 200))
+  const demo = await call('GET', '/api/v1/playlists/demo/quote?next=1')
+  check('other playlists keep their own prices', demo.body.price?.amount === demoBefore.body.price?.amount, JSON.stringify(demo.body.price))
 
   for (const [label, body] of [
-    ['negative price', { tiers: { top: '-1' } }],
-    ['unknown tier', { tiers: { vip: '5' } }],
-    ['cycle multiplier other than 1', { term_multipliers: { cycle: 2 } }],
-    ['price over the cap', { tiers: { top: '1000000' } }],
+    ['negative price', { review_price: '-1' }],
+    ['zero price', { review_price: '0' }],
+    ['price over the cap', { review_price: '1000000' }],
+    ['the old tiers', { tiers: { top: '5' } }],
+    ['the old term multipliers', { term_multipliers: { '1y': 8 } }],
+    ['an unknown AI policy', { ai_policy: 'maybe' }],
+    ['too many genres', { genres: ['a', 'b', 'c', 'd', 'e', 'f'] }],
   ]) {
     const r = await call('PATCH', `/api/v1/curator/playlists/${id}`, { token: session, body })
     check(`refuses ${label}`, r.status === 400, JSON.stringify(r.body))
@@ -137,7 +151,7 @@ try {
   check('mint an agent key', k.status === 201 && k.body.key?.startsWith('p402_k_'), JSON.stringify(k.body))
   const agent = k.body.key
   check('agent key reads the queue', (await call('GET', '/api/v1/curator/submissions', { token: agent })).status === 200)
-  check('agent key edits prices', (await call('PATCH', `/api/v1/curator/playlists/${id}`, { token: agent, body: { tiers: { mid: '4' } } })).status === 200)
+  check('agent key edits prices', (await call('PATCH', `/api/v1/curator/playlists/${id}`, { token: agent, body: { review_price: '4' } })).status === 200)
   check('agent key cannot move payouts', (await call('PATCH', `/api/v1/curator/playlists/${id}`, { token: agent, body: { payout_wallet: mallory.address } })).status === 403)
   check('agent key cannot mint keys', (await call('POST', '/api/v1/curator/keys', { token: agent })).status === 403)
   check('another curator cannot revoke it', (await call('DELETE', `/api/v1/curator/keys/${k.body.id}`, { token: ms })).status === 404)

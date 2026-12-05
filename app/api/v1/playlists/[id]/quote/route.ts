@@ -1,13 +1,15 @@
 import { type NextRequest } from 'next/server'
-import { DEFAULT_TERM, isTierId, isValidTerm, networkFor } from '@/config/pitch402.config'
+import { DEFAULT_TERM, FEEDBACK_RULES, REVIEW_WINDOW_HOURS, isPurchasableTerm, networkFor } from '@/config/pitch402.config'
 import { baseUrl, error, json } from '@/lib/http'
-import { firstFreeSpotInTier, getPlaylist, isTaken, nextFreeSpot, tierRemaining } from '@/lib/store'
+import { getPlaylist, isTaken, nextFreeSpot, spotsRemaining } from '@/lib/store'
 import { acceptsList, resolveNetwork } from '@/lib/networks'
-import { priceFor, serializePrice, tierForSpot, tierIn } from '@/lib/pricing'
+import { priceFor, serializePrice } from '@/lib/pricing'
+import { currentFee, payoutSplit } from '@/lib/fees'
+import { serializeAiPolicy, serializeVetting } from '@/lib/listing'
 import { payTo } from '@/lib/x402'
 import { normalizeTrackUri, trackIdFrom } from '@/lib/track'
 import { SpotifyError, getTrack, serializeTrack } from '@/lib/spotify'
-import { cycleBlock, cycleEnd, lastCycleIfPlacedNow } from '@/lib/cycle'
+import { cycleBlock, cycleEnd } from '@/lib/cycle'
 import { trustSummary } from '@/lib/trust'
 
 export const dynamic = 'force-dynamic'
@@ -23,8 +25,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   const search = req.nextUrl.searchParams
 
   const termParam = search.get('term') ?? DEFAULT_TERM
-  if (!isValidTerm(termParam)) {
-    return error(400, 'invalid_term', `term must be one of cycle, 3m, 1y`, { got: termParam })
+  if (!isPurchasableTerm(termParam)) {
+    return error(400, 'term_not_offered', 'Only "cycle" is sold. A review buys a decision, not time on the playlist.', {
+      got: termParam,
+    })
   }
 
   const resolved = resolveNetwork(search.get('network'), undefined)
@@ -35,49 +39,24 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   }
   const network = networkFor(resolved.network)
 
-  const wantsNext = search.get('next') === '1'
+  // Every slot costs the same, so the useful quote is the next free one.
+  // ?spot=N still works for clients that name a slot.
   const spotParam = search.get('spot')
   const tierParam = search.get('tier')
-  if (!wantsNext && spotParam === null && tierParam === null) {
-    return error(
-      400,
-      'missing_spot',
-      'pass ?spot=N for a specific spot, ?tier=<id> for the first free spot in a price band, or ?next=1 for the next free spot',
-    )
-  }
 
   let spot: number
   if (tierParam !== null) {
-    // A price band rather than a number: the buyer picks what to pay, and the
-    // cheapest unsold position at that price is what gets quoted.
-    if (!isTierId(tierParam)) {
-      return error(400, 'invalid_tier', 'tier must be one of top, front, mid, shelf', { got: tierParam })
-    }
-    const tier = tierIn(playlist.pricing, tierParam)!
-    const free = firstFreeSpotInTier(playlist, tier)
-    if (free === null) {
-      return json(
-        {
-          playlist_id: playlist.id,
-          cycle: playlist.cycle,
-          available: false,
-          reason: 'tier_full',
-          tier: { id: tier.id, label: tier.label, from: tier.from, to: tier.to, price: tier.price },
-          next_free_spot: nextFreeSpot(playlist),
-          next_action: null,
-          message: `Every spot in the ${tier.label} tier (${tier.from}-${tier.to}) is sold. Pick another tier.`,
-        },
-        { status: 409 },
-      )
-    }
-    spot = free
+    return error(400, 'tiers_removed', 'Price tiers were removed in v3: every review on a playlist costs the same, whatever the slot.', {
+      got: tierParam,
+      hint: 'Use ?next=1, or no parameter at all.',
+    })
   } else if (spotParam !== null) {
     if (!/^\d+$/.test(spotParam)) {
-      return error(400, 'invalid_spot', 'spot must be a whole number', { got: spotParam })
+      return error(400, 'invalid_spot', 'the slot number must be a whole number', { got: spotParam })
     }
     spot = Number(spotParam)
     if (spot < 1 || spot > playlist.spotsPerCycle) {
-      return error(400, 'invalid_spot', `spot must be between 1 and ${playlist.spotsPerCycle}`, { got: spot })
+      return error(400, 'invalid_spot', `the slot number must be between 1 and ${playlist.spotsPerCycle}`, { got: spot })
     }
   } else {
     const next = nextFreeSpot(playlist)
@@ -94,7 +73,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
             url: `${base}/api/v1/playlists/${playlist.id}/waitlist`,
             body: { wallet: '0x<the wallet you will pay from>', track_uri: 'spotify:track:<id>', term: termParam },
           },
-          message: `All spots in this cycle are taken. Join the free waitlist for cycle ${playlist.cycle + 1}, which opens ${cycleEnd(playlist)}.`,
+          message: `Every review slot in this cycle is taken. Join the free waitlist for cycle ${playlist.cycle + 1}, which opens ${cycleEnd(playlist)}.`,
         },
         { status: 409 },
       )
@@ -103,8 +82,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   }
 
   const taken = isTaken(playlist, spot)
-  const price = priceFor(spot, termParam, playlist.pricing)
-  const tierOfSpot = tierForSpot(playlist.pricing, spot)
+  const price = priceFor(playlist.pricing)
   const buyUrl = `${base}/api/v1/playlists/${playlist.id}/spots/${spot}`
 
   if (taken) {
@@ -117,7 +95,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         available: false,
         reason: 'spot_taken',
         next_free_spot: next,
-        next_price: next ? serializePrice(priceFor(next, termParam, playlist.pricing)) : null,
+        next_price: next ? serializePrice(price) : null,
         next_action: next
           ? {
               method: 'POST',
@@ -159,7 +137,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     }
   }
 
-  const [cycleInfo, curatorTrust] = await Promise.all([cycleBlock(base, playlist), trustSummary(base, playlist.curatorId)])
+  const [cycleInfo, curatorTrust, fee] = await Promise.all([
+    cycleBlock(base, playlist),
+    trustSummary(base, playlist.curatorId),
+    currentFee(),
+  ])
 
   return json({
     playlist_id: playlist.id,
@@ -172,26 +154,22 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     // Who can buy right now. During the waitlist priority window only
     // waitlisted wallets can; a payment from anyone else is refused before it settles.
     buyable_by: cycleInfo.priority_window ? 'waitlisted_wallets' : 'anyone',
-    tier: {
-      id: tierOfSpot.id,
-      label: tierOfSpot.label,
-      from: tierOfSpot.from,
-      to: tierOfSpot.to,
-      price: tierOfSpot.price,
-      spots_remaining: tierRemaining(playlist, tierOfSpot),
-    },
+    slots_remaining: spotsRemaining(playlist),
+    genres: playlist.genres,
+    ai_policy: serializeAiPolicy(playlist.aiPolicy),
+    vetting: serializeVetting(playlist),
     ...(trackParam !== null ? { track, track_error: trackError } : {}),
     term: termParam,
-    // If the curator accepts within this cycle. A placement runs to the end of
-    // the last cycle its term covers, whenever in the cycle it starts.
-    term_ends_at_if_placed_now: cycleEnd(playlist, lastCycleIfPlacedNow(playlist, termParam)),
-    price: {
-      currency: price.currency,
-      decimals: price.decimals,
-      tier_base: price.base,
-      multiplier: price.multiplier,
-      amount: price.amount,
-      amount_atomic: price.amountAtomic,
+    price: serializePrice(price),
+    review: {
+      model: 'pay_for_review',
+      deadline_hours: REVIEW_WINDOW_HOURS,
+      curator_paid_for: 'a decision, accept or decline, with feedback',
+      decline_requires: { feedback_min_words: FEEDBACK_RULES.declineMinWords, fit_rating: '1-5' },
+      accept_requires: { note_min_words: FEEDBACK_RULES.acceptMinWords },
+      on_accept: 'the track is added to the curator’s own Spotify playlist',
+      refunded_in_full_if: ['no decision within the deadline', 'the curator passes without reviewing'],
+      payout_on_decision: payoutSplit(price.amountAtomic, fee),
     },
     payment: {
       protocol: 'x402',
@@ -207,14 +185,14 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       url: `${buyUrl}?network=${network.id}&term=${termParam}`,
       body: {
         track_uri: 'spotify:track:<id>',
-        term: termParam,
         network: network.id,
+        ai_usage: 'none | assisted | generated',
       },
       description:
         network.settlement === 'live'
-          ? 'POST to this URL to buy the spot. Without a payment it answers HTTP 402 with x402 payment requirements.'
-          : 'POST to this URL to buy the spot. This network has no confirmed facilitator, so settlement is unavailable — switch to base-sepolia to pay.',
+          ? 'POST to this URL to buy the review. Without a payment it answers HTTP 402 with x402 payment requirements.'
+          : 'POST to this URL to buy the review. This network has no confirmed facilitator, so settlement is unavailable — switch to base-sepolia to pay.',
     },
-    note: 'Quote only. The price charged is snapshotted at payment and a paid spot is never repriced.',
+    note: 'Quote only. The price charged is snapshotted at payment and a paid review is never repriced. You pay for a review, not a placement.',
   })
 }

@@ -4,35 +4,43 @@ Agent-native paid playlist pitching on Base + x402 + Spotify.
 Hackathon project in AEG_HACKATHON.
 
 ## Product
-A curator opens a 100-spot playlist.
-An artist or agent buys a numbered spot with USDC via x402.
-Buying a spot places the track on the curator's own Spotify playlist.
+Pay-for-review (v3, 2026-12-05; see docs/REVIEWS.md and CHANGELOG.md).
+An artist or agent pays a curator ONE flat USDC price for a review, via x402.
+USDC is held in PitchEscrow v3. Within 72h the curator decides:
+- accept with a note (>= 3 words): curator paid, track auto-added to the curator's own Spotify playlist
+- decline with feedback (>= 20 words) + fit rating 1-5: curator paid the same
+Curator is paid either way (price minus 10% fee, snapshotted onchain). Never pay only for a yes.
+Cancel (curator passes) or no decision by the deadline: full refund to the paying wallet.
+keccak256 of the decision text goes onchain in ReviewDecided.
+The paying wallet rates feedback usefulness 1-5 with a signature; ratings feed curator stats.
 
-Default prices in USDC, editable per cycle without redeploy:
-- spot 1 = 10
-- spots 2-3 = 5
-- spots 4-10 = 3
-- spots 11-100 = 1
-
-Terms (editable multipliers): cycle=1x, 3m=3x, 1y=10x
-Price is snapshotted at payment. Never reprice a paid spot.
-When a spot is taken, API returns the next free spot + price.
-When 100 spots are filled, close buys and open next-cycle waitlist.
-3m/1y reservations roll into the next cycle.
+Price: flat per playlist, default 2 USDC, curator-editable. No tiers, no term multipliers.
+Price is snapshotted at payment. Never reprice a paid review.
+A cycle is 30 days with 100 review slots. A slot number is an id, not a playlist position.
+Only "cycle" is sold; 3m/1y return term_not_offered.
+When 100 slots are taken, close buys and open the free next-cycle waitlist.
+Only pending_review carries into the next cycle.
+Curators set genres (<= 5) and an AI policy (open|disclosed|no_generated|no_ai); buys send ai_usage.
+Vetting is a label, not a block: ownership proven via Spotify connect, followers vs 100 minimum.
+Pitch402 never removes v3 accepted tracks; the daily kept check only records whether they stayed 7 days.
+Legacy statuses (v2 placed/rejected/completed, v1 legacy) are history; keep them readable.
 
 ## Agent-first API (source of truth)
 - GET /api/v1/playlists
 - GET /api/v1/playlists/:id
 - GET /api/v1/playlists/:id/quote?spot=N or ?next=1
 - POST /api/v1/playlists/:id/spots/:n   (x402 gated)
-- GET /api/v1/receipts/:id
+- GET /api/v1/submissions/:id   (receipts/:id is an alias)
+- POST /api/v1/submissions/:id/accept | reject | cancel   (curator)
+- POST /api/v1/submissions/:id/rate   (paying wallet, signed)
+- GET /api/v1/curators/:id
 - GET /.well-known/agent.json
 - GET /llms.txt
 
 Artist never OAuths. Curator OAuths once to write to THEIR Spotify playlist.
 We never claim Spotify editorial playlists.
 We never invent stream counts. Spotify Web API has no playlist-attributed plays or royalties.
-Dashboard shows: spot, amount paid, term, added_at, playlist followers, receipt.
+Dashboard shows: slot, amount paid, decision + feedback, added_at, kept status, playlist followers, receipt.
 Estimates only if curator later uploads Spotify for Artists data, and must be labeled Estimate.
 
 ## Stack
@@ -60,7 +68,7 @@ Estimates only if curator later uploads Spotify for Artists data, and must be la
 
 Client picks a network with ?network=base-sepolia|hsk-testnet or body "network".
 Default stays base-sepolia. Receipts record the network chosen.
-- Contracts: Foundry, ONE contract for inventory + receipts. No token. No AMM.
+- Contracts: Foundry, ONE contract (PitchEscrow) for review escrow. No token. No AMM.
 - Spotify Web API: create/read/add items on curator-owned playlist only
 
 ## Build order
@@ -81,6 +89,7 @@ Default stays base-sepolia. Receipts record the network chosen.
 - Do not add Tempo. Do not add Ethereum mainnet
 - Do not put private keys in git
 - Do not promise guaranteed Spotify algorithm streams
+- Do not sell guaranteed placement; sell a review
 - Say "onchain" not "on-chain"
 
 Before writing Solidity, read ethskills ship + security + testing + tools.

@@ -9,10 +9,10 @@
  * - JetBrains Mono only for data and labels: amounts, ids, addresses, and the
  *   small uppercase eyebrows the landing uses above every block.
  * - Sharp corners (2–4px), 1px lines, PANEL on BG. Colour only means something:
- *   ACCENT for actions, OK/WARN/BAD for state, the tier ramp for price bands.
+ *   ACCENT for actions, OK/WARN/BAD for state.
  */
 import type { CSSProperties, ReactNode } from 'react'
-import { ACCENT, BAD, BG, DIM, INK, LINE, LINE_2, MONO, MUTED, MUTED_2, OK, PANEL, PANEL_2, WARN, tierStyle } from './theme'
+import { ACCENT, BAD, BG, DIM, INK, LINE, LINE_2, MONO, MUTED, MUTED_2, OK, PANEL, PANEL_2, WARN } from './theme'
 
 export const UI_CSS = `
 .ui-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px;
@@ -86,7 +86,7 @@ export function Panel({ children, style, hover }: { children: ReactNode; style?:
   )
 }
 
-/** A big number with a mono label, like the landing's "Next free spot" tile. */
+/** A big number with a mono label, like the landing's "Review price" tile. */
 export function Stat({ label, value, unit, tone }: { label: string; value: ReactNode; unit?: string; tone?: 'ok' | 'warn' | 'bad' }) {
   const color = tone === 'ok' ? OK : tone === 'warn' ? WARN : tone === 'bad' ? BAD : INK
   return (
@@ -104,7 +104,7 @@ export function StatGrid({ children }: { children: ReactNode }) {
   return <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 8 }}>{children}</div>
 }
 
-/** A small mono tag. Pass colours for tier chips; default is a quiet outline. */
+/** A small mono tag. Pass colours for a filled chip; default is a quiet outline. */
 export function Chip({ children, bg, fg, border }: { children: ReactNode; bg?: string; fg?: string; border?: string }) {
   return (
     <span
@@ -128,21 +128,24 @@ export function Chip({ children, bg, fg, border }: { children: ReactNode; bg?: s
   )
 }
 
-/** The tier colour ramp from the landing, keyed by tier id so editing a price does not repaint it. */
-const TIER_BASE_PRICE: Record<string, string> = { top: '10', front: '5', mid: '3', shelf: '1' }
-export function tierColors(tierId: string) {
-  return tierStyle(TIER_BASE_PRICE[tierId] ?? '1')
-}
-
+/**
+ * v3 statuses first. placed, rejected and completed are v2 (paid only for a
+ * placement) and legacy is v1; they stay readable so old receipts still render.
+ */
 const STATUS_TONE: Record<string, { label: string; color: string }> = {
   pending_review: { label: 'In review', color: WARN },
-  accepted: { label: 'Verifying', color: WARN },
-  placed: { label: 'Placed · paid', color: OK },
-  completed: { label: 'Term done', color: OK },
-  rejected: { label: 'Rejected · refunded', color: MUTED_2 },
+  accepted: { label: 'Accepted · paid', color: OK },
+  declined: { label: 'Declined · paid', color: INK },
+  cancelled: { label: 'Passed · refunded', color: MUTED_2 },
   expired: { label: 'Expired · refunded', color: BAD },
-  legacy: { label: 'Direct pay', color: MUTED_2 },
+  placed: { label: 'v2 · placed', color: OK },
+  completed: { label: 'v2 · term done', color: OK },
+  rejected: { label: 'v2 · refunded', color: MUTED_2 },
+  legacy: { label: 'v1 · direct pay', color: MUTED_2 },
 }
+
+/** Statuses from the older models, shown with a history note. */
+export const LEGACY_STATUSES = new Set(['placed', 'completed', 'rejected', 'legacy'])
 
 /** A dot and a word for a submission's state. */
 export function StatusPill({ status }: { status: string }) {
@@ -214,6 +217,131 @@ export function KV({ k, children }: { k: string; children: ReactNode }) {
       <span style={{ fontSize: 14, minWidth: 0, wordBreak: 'break-word' }}>{children}</span>
     </div>
   )
+}
+
+/** A curator's public record, as served on playlists, quotes and /curator/me. */
+export type CuratorTrust = {
+  curator_id?: string | null
+  label: string
+  counts?: {
+    reviews: number
+    decided: number
+    accepted: number
+    rejected: number
+    expired_without_decision: number
+    cancelled_by_curator?: number
+    in_progress: number
+  }
+  acceptance_rate?: number | null
+  median_response_hours?: number | null
+  expired_share?: number | null
+  feedback_rated?: number
+  average_feedback_usefulness?: number | null
+  kept_share?: number | null
+  refunded_usdc?: string
+  note: string
+  profile_url?: string
+}
+
+/** What a playlist says about itself before anyone pays: genres, AI rule, vetting. */
+export type Listing = {
+  genres?: string[]
+  ai_policy?: { policy: string; note: string } | string
+  vetting?: { followers: number | null; min_followers: number; meets_minimum: boolean; ownership_proven: boolean; spotify_connected: boolean }
+}
+
+export function pct(v: number | null | undefined): string {
+  return v === null || v === undefined ? '—' : `${Math.round(v * 100)}%`
+}
+
+const AI_LABEL: Record<string, string> = {
+  open: 'AI: open',
+  disclosed: 'AI: must disclose',
+  no_generated: 'AI: no generated tracks',
+  no_ai: 'AI: human-made only',
+}
+
+/** Genres, AI policy and vetting as one row of chips, with the policy note under it. */
+export function ListingFacts({ listing }: { listing: Listing }) {
+  const policy = typeof listing.ai_policy === 'string' ? { policy: listing.ai_policy, note: '' } : listing.ai_policy
+  const v = listing.vetting
+  return (
+    <div>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        {(listing.genres ?? []).map((g) => (
+          <Chip key={g}>{g}</Chip>
+        ))}
+        {listing.genres && listing.genres.length === 0 && <Chip>no genres set</Chip>}
+        {policy && <Chip>{AI_LABEL[policy.policy] ?? `AI: ${policy.policy}`}</Chip>}
+        {v && (
+          <Chip fg={v.meets_minimum ? OK : WARN} border={v.meets_minimum ? OK : WARN}>
+            {v.followers === null ? 'followers unknown' : `${v.followers} followers`} · min {v.min_followers}
+          </Chip>
+        )}
+        {v && (
+          <Chip fg={v.ownership_proven ? OK : WARN} border={v.ownership_proven ? OK : WARN}>
+            {v.ownership_proven ? 'owner proven' : v.spotify_connected ? 'ownership not proven' : 'Spotify not connected'}
+          </Chip>
+        )}
+      </div>
+      {policy?.note && <p style={{ margin: '8px 0 0', font: `11px ${MONO}`, lineHeight: 1.6, color: MUTED }}>{policy.note}</p>}
+    </div>
+  )
+}
+
+/** The curator's record in one compact block: counts always, rates once established. */
+export function TrustFacts({ trust }: { trust: CuratorTrust }) {
+  const c = trust.counts
+  const isNew = trust.label !== 'established'
+  return (
+    <div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <Chip fg={isNew ? WARN : OK} border={isNew ? WARN : OK}>
+          {trust.label === 'new' ? 'New curator' : trust.label === 'unclaimed' ? 'Unclaimed' : trust.label}
+        </Chip>
+        {c && (
+          <span style={{ font: `11px ${MONO}`, color: MUTED_2 }}>
+            {c.accepted} accepted · {c.rejected} declined · {c.expired_without_decision} expired
+            {c.cancelled_by_curator !== undefined ? ` · ${c.cancelled_by_curator} passed` : ''}
+          </span>
+        )}
+      </div>
+      {c && (
+        <div style={{ display: 'flex', gap: 'clamp(12px,2vw,24px)', flexWrap: 'wrap', marginTop: 10, font: `10px ${MONO}`, letterSpacing: '0.1em', textTransform: 'uppercase', color: MUTED }}>
+          <span>
+            Acceptance <span style={{ color: INK }}>{pct(trust.acceptance_rate)}</span>
+          </span>
+          <span>
+            Median response{' '}
+            <span style={{ color: INK }}>{trust.median_response_hours === null || trust.median_response_hours === undefined ? '—' : `${trust.median_response_hours} h`}</span>
+          </span>
+          <span>
+            Feedback{' '}
+            <span style={{ color: INK }}>
+              {trust.average_feedback_usefulness === null || trust.average_feedback_usefulness === undefined ? '—' : `${trust.average_feedback_usefulness}/5`}
+            </span>
+            {trust.feedback_rated !== undefined && ` · ${trust.feedback_rated} rated`}
+          </span>
+          <span>
+            Kept <span style={{ color: INK }}>{pct(trust.kept_share)}</span>
+          </span>
+        </div>
+      )}
+      <p style={{ margin: '8px 0 0', font: `11px ${MONO}`, lineHeight: 1.6, color: MUTED }}>
+        {trust.note}{' '}
+        {trust.profile_url && (
+          <a className="ui-link" href={trust.profile_url} target="_blank" rel="noreferrer">
+            Full record ↗
+          </a>
+        )}
+      </p>
+    </div>
+  )
+}
+
+/** Words as the API counts them: runs of non-space that contain a letter or digit. */
+export function wordCount(text: string): number {
+  return text.trim().split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length
 }
 
 export function shortAddr(a: string): string {

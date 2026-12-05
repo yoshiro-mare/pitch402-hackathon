@@ -2,9 +2,10 @@
  * Server-side client for the PitchEscrow contract (contracts/src/PitchEscrow.sol).
  *
  * The server is the contract's `operator`: it allocates each settled x402
- * payment to a review (`open`), pays the curator once the track is verified
- * (`release`), and refunds on rejection (`reject`). `refund` after the deadline
- * is permissionless onchain; the server calls it too so artists do not have to.
+ * payment to a review (`open`), pays the curator for a valid decision, accept
+ * or decline (`decide`, v3), and refunds when no valid decision can be made
+ * (`cancel`). `refund` after the deadline is permissionless onchain; the
+ * server calls it too so artists do not have to. See docs/REVIEWS.md.
  *
  * Every operator call is sent from one key and therefore shares one nonce, so
  * calls are queued and sent one at a time.
@@ -37,8 +38,18 @@ export const ESCROW_ABI = [
     ],
     outputs: [],
   },
-  { type: 'function', name: 'release', stateMutability: 'nonpayable', inputs: [{ name: 'id', type: 'bytes32' }], outputs: [] },
-  { type: 'function', name: 'reject', stateMutability: 'nonpayable', inputs: [{ name: 'id', type: 'bytes32' }], outputs: [] },
+  {
+    type: 'function',
+    name: 'decide',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'id', type: 'bytes32' },
+      { name: 'accepted', type: 'bool' },
+      { name: 'feedbackHash', type: 'bytes32' },
+    ],
+    outputs: [],
+  },
+  { type: 'function', name: 'cancel', stateMutability: 'nonpayable', inputs: [{ name: 'id', type: 'bytes32' }], outputs: [] },
   { type: 'function', name: 'refund', stateMutability: 'nonpayable', inputs: [{ name: 'id', type: 'bytes32' }], outputs: [] },
   {
     type: 'function',
@@ -56,6 +67,7 @@ export const ESCROW_ABI = [
           { name: 'deadline', type: 'uint40' },
           { name: 'status', type: 'uint8' },
           { name: 'feeBps', type: 'uint16' },
+          { name: 'accepted', type: 'bool' },
         ],
       },
     ],
@@ -64,8 +76,9 @@ export const ESCROW_ABI = [
   { type: 'function', name: 'unallocated', stateMutability: 'view', inputs: [], outputs: [{ name: '', type: 'uint256' }] },
 ] as const
 
-export type OnchainStatus = 'none' | 'pending' | 'released' | 'refunded'
-const STATUS: OnchainStatus[] = ['none', 'pending', 'released', 'refunded']
+/** v3 Status enum: None, Pending, Decided, Refunded. */
+export type OnchainStatus = 'none' | 'pending' | 'decided' | 'refunded'
+const STATUS: OnchainStatus[] = ['none', 'pending', 'decided', 'refunded']
 
 export class EscrowError extends Error {
   constructor(message: string, public readonly detail: string | null = null) {
@@ -162,7 +175,7 @@ function describe(err: unknown): string {
 }
 
 async function send(
-  functionName: 'open' | 'release' | 'reject' | 'refund',
+  functionName: 'open' | 'decide' | 'cancel' | 'refund',
   args: readonly unknown[],
 ): Promise<Hex> {
   return enqueue(async () => {
@@ -203,6 +216,7 @@ export async function getReview(submissionId: string) {
     deadline: new Date(Number(r.deadline) * 1000).toISOString(),
     status: STATUS[r.status] ?? 'none',
     feeBps: r.feeBps,
+    accepted: r.accepted,
   }
 }
 
@@ -222,8 +236,11 @@ export function openReview(input: {
   ])
 }
 
-export const releaseReview = (submissionId: string): Promise<Hex> => send('release', [escrowId(submissionId)])
-export const rejectReview = (submissionId: string): Promise<Hex> => send('reject', [escrowId(submissionId)])
+/** Pay the curator for a valid decision. The feedback hash is recorded onchain with it. */
+export const decideReview = (submissionId: string, accepted: boolean, feedbackHash: Hex): Promise<Hex> =>
+  send('decide', [escrowId(submissionId), accepted, feedbackHash])
+/** Refund the artist in full before any decision. */
+export const cancelReview = (submissionId: string): Promise<Hex> => send('cancel', [escrowId(submissionId)])
 export const refundReview = (submissionId: string): Promise<Hex> => send('refund', [escrowId(submissionId)])
 
 export function explorerTx(hash: string | null): string | null {

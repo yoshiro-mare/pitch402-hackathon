@@ -55,6 +55,8 @@ jobs:
         run: npm run test:cycles
       - name: Trust-signal math
         run: npm run test:trust
+      - name: Decision rules and feedback hash
+        run: npm run test:feedback
       - name: Production build
         run: npx next build
       - name: Start the built app

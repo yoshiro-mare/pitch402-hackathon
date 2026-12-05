@@ -2,49 +2,119 @@
 
 /**
  * What the artist sees after paying: the song, the money, and where the review
- * is, as four steps that each link to their proof. While the curator has not
- * decided, it re-reads the submission every 15 seconds, so an accept or a
- * refund shows up without a reload.
+ * is, as four steps that each link to their proof. Once the curator decides,
+ * the decision itself: their note or feedback, the fit rating, and the hash
+ * that ties the text to the payout onchain. For an accepted track, whether the
+ * curator kept it.
+ *
+ * While the curator has not decided, it re-reads the submission every 15
+ * seconds, so a decision or a refund shows up without a reload.
  */
 import { useEffect, useState } from 'react'
-import { EXPLORER } from './wallet'
-import { Art, BAD, Chip, DIM, Eyebrow, INK, LINE, LINE_2, MONO, MUTED, MUTED_2, OK, Panel, StatusPill, UIStyles, WARN, fmtDate, timeLeft, usd } from './ui'
+import { createWalletClient, custom, type Hex } from 'viem'
+import { baseSepolia } from 'viem/chains'
+import { EXPLORER, explain, injected } from './wallet'
+import {
+  Art,
+  BAD,
+  BG,
+  Chip,
+  DIM,
+  Eyebrow,
+  INK,
+  KV,
+  LEGACY_STATUSES,
+  LINE,
+  LINE_2,
+  MONO,
+  MUTED,
+  MUTED_2,
+  Notice,
+  OK,
+  Panel,
+  StatusPill,
+  UIStyles,
+  WARN,
+  fmtDate,
+  timeLeft,
+  usd,
+} from './ui'
+
+type Decision = {
+  accepted: boolean
+  feedback: string
+  fit_rating: number | null
+  feedback_hash: string
+  hash_preimage: string
+  verify_hash: string
+  artist_rating: number | null
+  artist_rated_at: string | null
+  rate: { method: string; url: string; who: string; message: string } | null
+}
+
+type KeptCheck = {
+  model: 'kept_check'
+  status: 'not_added' | 'watching' | 'kept' | 'removed'
+  added_at: string | null
+  watched_until: string | null
+  kept_after_days: number
+  last_checked_at: string | null
+  on_playlist_at_last_check: boolean | null
+  removed_at: string | null
+  note: string
+}
+
+type V2Term = { model: 'v2_paid_term'; status: string; note: string; removed_early_at?: string | null }
 
 export type ReceiptData = {
+  submission_id?: string
   receipt_url: string
   status: string
   status_note: string
   status_reason?: string | null
   deadline: string | null
   decided_at?: string | null
+  decision?: Decision | null
+  slot?: number
   spot: number
-  term: string
+  term?: string
+  term_status?: KeptCheck | V2Term
+  ai_usage?: string
   amount_paid: string
   currency: string
   track_uri: string
   track: { name: string; artist: string; album_image: string | null; url: string } | null
+  payer?: string | null
   payment: { network_name: string; settled: boolean; transaction?: string | null }
   escrow: {
     open_tx_url: string | null
     close_tx_url: string | null
+    payout_on_decision?: { curator: string; platform_fee: string; fee_bps: number }
+    /** v2 name */
     payout_on_accept?: { curator: string; platform_fee: string; fee_bps: number }
   }
-  spotify: { status: string; position?: number; playlist_url?: string }
+  spotify: { status: string; position?: number | null; playlist_url?: string | null; placed_at?: string | null; error?: string | null; retry?: unknown }
 }
-
-const OPEN = new Set(['pending_review', 'accepted'])
 
 type StepState = 'done' | 'now' | 'todo' | 'failed'
 
-export default function ReceiptCard({ initial, tx }: { initial: ReceiptData; tx: string | null }) {
+const PAID_TO_CURATOR = new Set(['accepted', 'declined', 'placed', 'completed'])
+const REFUNDED = new Set(['cancelled', 'expired', 'rejected'])
+
+/** Keep polling while the review is open, or while an accepted track is still being added. */
+function isLive(r: ReceiptData): boolean {
+  return r.status === 'pending_review' || (r.status === 'accepted' && r.spotify.status !== 'placed' && r.spotify.status !== 'failed')
+}
+
+export default function ReceiptCard({ initial, tx, wallet }: { initial: ReceiptData; tx: string | null; wallet?: Hex | null }) {
   const [r, setR] = useState(initial)
   const [, tick] = useState(0)
 
   useEffect(() => setR(initial), [initial])
 
-  // Follow the review until it closes; the countdown re-renders with it.
+  const live = isLive(r)
   useEffect(() => {
-    if (!OPEN.has(r.status)) return
+    if (!live) return
     const id = setInterval(async () => {
       tick((n) => n + 1)
       try {
@@ -55,14 +125,28 @@ export default function ReceiptCard({ initial, tx }: { initial: ReceiptData; tx:
       }
     }, 15_000)
     return () => clearInterval(id)
-  }, [r.status, r.receipt_url])
+  }, [live, r.receipt_url])
 
   const settledTx = tx ?? r.payment.transaction ?? null
-  const placed = r.status === 'placed' || r.status === 'completed'
-  const refunded = r.status === 'rejected' || r.status === 'expired'
+  const paidOut = PAID_TO_CURATOR.has(r.status)
+  const refunded = REFUNDED.has(r.status)
+  const accepted = r.status === 'accepted' || r.status === 'placed' || r.status === 'completed'
+  const legacy = LEGACY_STATUSES.has(r.status)
   const left = timeLeft(r.deadline)
-  const split = r.escrow.payout_on_accept
+  const split = r.escrow.payout_on_decision ?? r.escrow.payout_on_accept
+  const slot = r.slot ?? r.spot
 
+  const decisionTitle: Record<string, string> = {
+    accepted: 'Curator accepted · paid for the review',
+    declined: 'Curator declined with feedback · paid for the review',
+    cancelled: 'Curator passed without reviewing',
+    expired: 'No decision in time',
+    placed: 'Curator accepted (v2)',
+    completed: 'Curator accepted (v2)',
+    rejected: 'Curator declined (v2)',
+  }
+
+  const onSpotify = r.spotify.status === 'placed'
   const steps: { title: string; detail: string; state: StepState; href?: string | null }[] = [
     {
       title: 'Paid',
@@ -77,36 +161,52 @@ export default function ReceiptCard({ initial, tx }: { initial: ReceiptData; tx:
       href: r.escrow.open_tx_url,
     },
     {
-      title: placed ? 'Curator accepted' : refunded ? (r.status === 'expired' ? 'No decision in time' : 'Curator declined') : 'Curator reviewing',
-      detail: placed
-        ? `Decided ${fmtDate(r.decided_at ?? null)}`
+      title: decisionTitle[r.status] ?? 'Curator reviewing',
+      detail: paidOut
+        ? split
+          ? `Decided ${fmtDate(r.decided_at ?? null)} · ${usd(split.curator)} to the curator, ${usd(split.platform_fee)} fee`
+          : `Decided ${fmtDate(r.decided_at ?? null)}`
         : refunded
-          ? `Refunded in full${r.status_reason ? ` · “${r.status_reason}”` : ''}`
+          ? `Refunded in full${r.status_reason ? ` · ${r.status_reason}` : ''}`
           : left
-            ? `Decides by ${fmtDate(r.deadline)} · ${left}`
+            ? `Accept or decline by ${fmtDate(r.deadline)} · ${left}`
             : 'Deadline passed · refunding',
-      state: placed ? 'done' : refunded ? 'failed' : 'now',
-      href: refunded ? r.escrow.close_tx_url : null,
+      state: paidOut ? 'done' : refunded ? 'failed' : 'now',
+      href: paidOut || refunded ? r.escrow.close_tx_url : null,
     },
     {
-      title: placed ? `On the playlist${r.spotify.position !== undefined ? ` · #${r.spotify.position + 1}` : ''}` : refunded ? 'Not placed' : 'Placed on Spotify',
-      detail: placed
-        ? split
-          ? `Escrow released: ${usd(split.curator)} to the curator, ${usd(split.platform_fee)} fee`
-          : 'Escrow released to the curator'
-        : refunded
-          ? 'The money is back in your wallet'
-          : 'Happens the moment the curator accepts',
-      state: placed ? 'done' : refunded ? 'failed' : 'todo',
-      href: placed ? r.spotify.playlist_url ?? r.escrow.close_tx_url : null,
+      title: accepted
+        ? onSpotify
+          ? "On the curator's playlist"
+          : r.spotify.status === 'failed'
+            ? 'Spotify write failed'
+            : 'Adding to the playlist'
+        : r.status === 'declined'
+          ? 'Not added · feedback below'
+          : refunded
+            ? 'Money back in your wallet'
+            : 'If accepted, added to the playlist',
+      detail: accepted
+        ? onSpotify
+          ? `Added ${fmtDate(r.spotify.placed_at ?? null)} to the curator's own playlist`
+          : r.spotify.status === 'failed'
+            ? 'The decision stands. The curator can retry the write at no cost to you.'
+            : 'Happens right after the accept'
+        : r.status === 'declined'
+          ? 'You paid for a decision with feedback, and got one'
+          : refunded
+            ? 'Sent back to the wallet that paid'
+            : 'Accepted tracks go on the curator’s own Spotify playlist',
+      state: accepted ? (onSpotify ? 'done' : r.spotify.status === 'failed' ? 'failed' : 'now') : r.status === 'declined' ? 'done' : refunded ? 'done' : 'todo',
+      href: accepted && onSpotify ? r.spotify.playlist_url : null,
     },
   ]
 
   return (
-    <Panel style={{ marginTop: 16, borderColor: placed ? `color-mix(in oklch, ${OK} 40%, ${LINE})` : LINE_2 }}>
+    <Panel style={{ marginTop: 16, borderColor: paidOut ? `color-mix(in oklch, ${OK} 40%, ${LINE})` : LINE_2 }}>
       <UIStyles />
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-        <Eyebrow dash>Receipt · spot {r.spot}</Eyebrow>
+        <Eyebrow dash>Receipt · review slot {slot}</Eyebrow>
         <StatusPill status={r.status} />
       </div>
 
@@ -116,15 +216,18 @@ export default function ReceiptCard({ initial, tx }: { initial: ReceiptData; tx:
           <div style={{ fontSize: 22, fontWeight: 800, letterSpacing: '-0.03em', lineHeight: 1.15 }}>{r.track?.name ?? r.track_uri}</div>
           {r.track && <div style={{ color: MUTED_2, marginTop: 3 }}>{r.track.artist}</div>}
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
-            <Chip>Spot {r.spot}</Chip>
-            <Chip>{r.term}</Chip>
+            <Chip>Slot {slot}</Chip>
             <Chip>{r.payment.network_name}</Chip>
+            {r.ai_usage && r.ai_usage !== 'not_stated' && <Chip>AI use: {r.ai_usage}</Chip>}
+            {legacy && <Chip fg={WARN} border={WARN}>History · {r.status === 'legacy' ? 'v1' : 'v2'} model</Chip>}
           </div>
         </div>
         <div style={{ textAlign: 'right' }}>
           <Eyebrow style={{ justifyContent: 'flex-end' }}>Paid</Eyebrow>
           <div style={{ font: `30px ${MONO}`, letterSpacing: '-0.03em', marginTop: 6 }}>{usd(r.amount_paid)}</div>
-          <div style={{ font: `11px ${MONO}`, color: MUTED, marginTop: 4 }}>{r.currency} · {placed ? 'released to the curator' : refunded ? 'refunded in full' : 'refunded if not placed'}</div>
+          <div style={{ font: `11px ${MONO}`, color: MUTED, marginTop: 4 }}>
+            {r.currency} · {paidOut ? 'paid for the review' : refunded ? 'refunded in full' : 'held until a decision'}
+          </div>
         </div>
       </div>
 
@@ -133,6 +236,18 @@ export default function ReceiptCard({ initial, tx }: { initial: ReceiptData; tx:
           <Step key={i} n={i + 1} {...s} last={i === steps.length - 1} />
         ))}
       </ol>
+
+      {legacy && (
+        <p style={{ margin: '10px 0 0', font: `11px ${MONO}`, lineHeight: 1.6, color: MUTED }}>
+          History: this review was sold under the {r.status === 'legacy' ? 'v1' : 'v2'} model. {r.status_note}
+        </p>
+      )}
+
+      {r.decision && <DecisionBlock decision={r.decision} />}
+
+      {r.term_status?.model === 'kept_check' && <KeptBlock k={r.term_status} />}
+
+      {r.decision && <RateFeedback r={r} wallet={wallet ?? null} onRated={setR} />}
 
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginTop: 16, font: `11px ${MONO}`, letterSpacing: '0.1em', textTransform: 'uppercase' }}>
         <a className="ui-link" href={r.receipt_url} target="_blank" rel="noreferrer">
@@ -143,9 +258,148 @@ export default function ReceiptCard({ initial, tx }: { initial: ReceiptData; tx:
             Open the playlist ↗
           </a>
         )}
-        {OPEN.has(r.status) && <span style={{ color: DIM }}>Updates live</span>}
+        {live && <span style={{ color: DIM }}>Updates live</span>}
       </div>
+      <p style={{ margin: '12px 0 0', font: `10px ${MONO}`, letterSpacing: '0.06em', lineHeight: 1.6, color: DIM }}>
+        A curator-owned playlist, not Spotify editorial. No stream counts: the Spotify Web API reports none for a playlist.
+      </p>
     </Panel>
+  )
+}
+
+/** The curator's words, the fit rating, and the hash that pins them to the payout. */
+function DecisionBlock({ decision: d }: { decision: Decision }) {
+  return (
+    <div style={{ marginTop: 18, borderTop: `1px solid ${LINE}`, paddingTop: 16 }}>
+      <Eyebrow color={d.accepted ? OK : INK}>{d.accepted ? "Curator's note" : "Curator's feedback"}</Eyebrow>
+      <blockquote style={{ margin: '12px 0 0', padding: '12px 16px', borderLeft: `2px solid ${d.accepted ? OK : LINE_2}`, background: BG, fontSize: 15, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
+        {d.feedback}
+      </blockquote>
+      <div style={{ marginTop: 10 }}>
+        <KV k="Fit rating">{d.fit_rating === null ? 'not given' : `${d.fit_rating} / 5`}</KV>
+        <KV k="Feedback hash">
+          <code style={{ font: `12px ${MONO}`, wordBreak: 'break-all' }}>{d.feedback_hash}</code>
+        </KV>
+      </div>
+      <details style={{ marginTop: 8 }}>
+        <summary style={{ cursor: 'pointer', font: `11px ${MONO}`, letterSpacing: '0.12em', textTransform: 'uppercase', color: MUTED }}>How to check it</summary>
+        <p style={{ margin: '8px 0 0', font: `11px ${MONO}`, lineHeight: 1.6, color: MUTED }}>{d.verify_hash}</p>
+        <pre style={{ margin: '8px 0 0', padding: 12, borderRadius: 3, background: BG, border: `1px solid ${LINE}`, color: MUTED_2, font: `11px ${MONO}`, lineHeight: 1.6, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+          {d.hash_preimage}
+        </pre>
+      </details>
+    </div>
+  )
+}
+
+/** Whether the curator kept what they accepted. Nobody paid for time on the playlist. */
+function KeptBlock({ k }: { k: KeptCheck }) {
+  const label: Record<KeptCheck['status'], { text: string; color: string }> = {
+    not_added: { text: 'Not on the playlist yet', color: WARN },
+    watching: { text: 'On the playlist · watching', color: WARN },
+    kept: { text: `Kept ${k.kept_after_days}+ days`, color: OK },
+    removed: { text: `Removed within ${k.kept_after_days} days`, color: BAD },
+  }
+  const s = label[k.status]
+  return (
+    <div style={{ marginTop: 16, borderTop: `1px solid ${LINE}`, paddingTop: 14 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+        <Eyebrow>Kept check</Eyebrow>
+        <span style={{ font: `10px ${MONO}`, letterSpacing: '0.12em', textTransform: 'uppercase', color: s.color }}>{s.text}</span>
+      </div>
+      <div style={{ marginTop: 8 }}>
+        <KV k="Added">{fmtDate(k.added_at)}</KV>
+        <KV k="Last checked">
+          {fmtDate(k.last_checked_at)}
+          {k.on_playlist_at_last_check === null ? '' : k.on_playlist_at_last_check ? ' · on the playlist' : ' · not found'}
+        </KV>
+        {k.removed_at && <KV k="Removed">{fmtDate(k.removed_at)}</KV>}
+      </div>
+      <p style={{ margin: '8px 0 0', font: `11px ${MONO}`, lineHeight: 1.6, color: MUTED }}>{k.note}</p>
+    </div>
+  )
+}
+
+/**
+ * The paying wallet rates how useful the feedback was. The signature is a
+ * personal_sign of the exact message the API names, so no login is needed.
+ */
+function RateFeedback({ r, wallet, onRated }: { r: ReceiptData; wallet: Hex | null; onRated: (r: ReceiptData) => void }) {
+  const d = r.decision!
+  const [value, setValue] = useState(4)
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  if (d.artist_rating !== null) {
+    return (
+      <div style={{ marginTop: 14 }}>
+        <KV k="Your rating">
+          {d.artist_rating} / 5 for usefulness{d.artist_rated_at ? ` · ${fmtDate(d.artist_rated_at)}` : ''}
+        </KV>
+      </div>
+    )
+  }
+  if (!d.rate) return null
+
+  const isPayer = wallet !== null && !!r.payer && wallet.toLowerCase() === r.payer.toLowerCase()
+  if (!isPayer) {
+    return (
+      <p style={{ margin: '14px 0 0', font: `11px ${MONO}`, lineHeight: 1.6, color: MUTED }}>
+        Not rated yet. The wallet that paid can rate this feedback from 1 to 5; ratings feed the curator&rsquo;s public record.
+      </p>
+    )
+  }
+
+  async function rate() {
+    setBusy(true)
+    setErr(null)
+    try {
+      const provider = injected()
+      if (!provider || !wallet) throw new Error('No browser wallet found.')
+      const message = d.rate!.message.replace('<usefulness>', String(value))
+      const client = createWalletClient({ account: wallet, chain: baseSepolia, transport: custom(provider) })
+      const signature = await client.signMessage({ account: wallet, message })
+      const res = await fetch(d.rate!.url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ usefulness: value, signature }),
+      })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`)
+      // The rate response carries no track details; re-read the full submission.
+      const fresh = await fetch(r.receipt_url).then((x) => (x.ok ? x.json() : null))
+      if (fresh) onRated(fresh)
+    } catch (e) {
+      setErr(explain(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div style={{ marginTop: 16, borderTop: `1px solid ${LINE}`, paddingTop: 14 }}>
+      <Eyebrow>Rate this feedback</Eyebrow>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
+        {[1, 2, 3, 4, 5].map((n) => (
+          <button
+            key={n}
+            type="button"
+            className={`ui-btn ui-btn--sm ${value === n ? 'ui-btn--light' : 'ui-btn--ghost'}`}
+            aria-pressed={value === n}
+            onClick={() => setValue(n)}
+          >
+            {n}
+          </button>
+        ))}
+        <button type="button" className="ui-btn ui-btn--accent ui-btn--sm" disabled={busy} onClick={rate}>
+          {busy ? 'Sign in your wallet…' : 'Sign and rate'}
+        </button>
+      </div>
+      <p style={{ margin: '8px 0 0', font: `11px ${MONO}`, lineHeight: 1.6, color: MUTED }}>
+        1 is useless, 5 is very useful. A free signature, no transaction. It feeds the curator&rsquo;s public record.
+      </p>
+      {err && <Notice tone="bad">{err}</Notice>}
+    </div>
   )
 }
 

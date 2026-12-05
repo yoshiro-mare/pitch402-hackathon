@@ -8,7 +8,7 @@ import { BG, INK, LINE, LINE_2, MONO, MUTED, MUTED_2, PANEL } from './theme'
  *
  * "Inspect the 402" showed the raw challenge, which is the right thing for a
  * developer and useless to everyone else. What a person actually wants is a
- * block they can paste into their own agent so it goes and buys the spot —
+ * block they can paste into their own agent so it goes and buys the review —
  * which is the product's whole claim, made concrete enough to try in one
  * paste.
  *
@@ -19,54 +19,65 @@ import { BG, INK, LINE, LINE_2, MONO, MUTED, MUTED_2, PANEL } from './theme'
 export type Order = {
   base: string
   playlist: string
-  spot: number
-  term: string
   trackUri: string
   price: string
+  aiUsage: string
+  /** the quoted review slot; an id, not a playlist position */
+  slot?: number
 }
 
 const TABS = ['Prompt', 'curl', 'TypeScript'] as const
 type Tab = (typeof TABS)[number]
 
 export function promptFor(o: Order): string {
-  return `Buy me spot ${o.spot} on the Pitch402 "${o.playlist}" playlist for this track:
+  return `Pitch this track to the curator of the Pitch402 "${o.playlist}" playlist:
 ${o.trackUri}
+AI use in the track: ${o.aiUsage}
 
-Pitch402 sells numbered positions on a curator's Spotify playlist. Spot ${o.spot}
-costs ${o.price} USDC for the "${o.term}" term.
+Pitch402 sells reviews, not placements. A review costs ${o.price} USDC right now
+(one flat price per playlist; quote first, the quote is the authority). The USDC
+is held in an onchain escrow. Within 72 hours the curator either accepts with a
+note, and the track is added to their own Spotify playlist, or declines with at
+least 20 words of feedback and a fit rating from 1 to 5. The curator is paid
+either way. No decision in 72 hours, or a pass, refunds the wallet that paid.
 
-The protocol is x402 — there is no account, no API key and no signup:
-  1. POST ${o.base}/api/v1/playlists/${o.playlist}/spots/${o.spot}?term=${o.term}&network=base-sepolia
-     with body {"track_uri":"${o.trackUri}"}
-  2. It answers HTTP 402 with payment requirements in the payment-required header.
-  3. Sign an EIP-3009 transferWithAuthorization for USDC on Base Sepolia
+The protocol is x402. There is no account, no API key and no signup:
+  1. GET ${o.base}/api/v1/playlists/${o.playlist}/quote?next=1&track_uri=${encodeURIComponent(o.trackUri)}
+     Check the title, the price and the ai_policy. Read next_action.url.
+  2. POST next_action.url with body {"track_uri":"${o.trackUri}","ai_usage":"${o.aiUsage}"}
+  3. It answers HTTP 402 with payment requirements in the payment-required header.
+     Sign an EIP-3009 transferWithAuthorization for USDC on Base Sepolia
      (eip155:84532, asset 0x036CbD53842c5426634e7929541eC2318f3dCF7e).
-  4. Retry the POST with the X-PAYMENT header. You get 201 and a receipt, and the
-     track is added to the curator's playlist.
+  4. Retry the POST with the payment header. You get 201 and a submission in
+     status pending_review.
+  5. Poll GET /api/v1/submissions/{id} until it is accepted, declined,
+     cancelled or expired.
 
-You need a wallet holding USDC on Base Sepolia. You do NOT need ETH — the x402
-facilitator pays the gas, because you are signing an authorization rather than
-sending a transaction.
+You need a wallet holding USDC on Base Sepolia. You do NOT need ETH: the x402
+facilitator pays the gas, because you sign an authorization, not a transaction.
 
 Full docs: ${o.base}/llms.txt
-Integration guide with runnable code: ${o.base}/agents
+Agent skill: ${o.base}/skill.md
 Machine-readable: ${o.base}/.well-known/agent.json
 
-Quote it first to confirm the spot is still free and the price has not changed:
-  GET ${o.base}/api/v1/playlists/${o.playlist}/quote?spot=${o.spot}&term=${o.term}
-
-Tell me the receipt URL and the Spotify position when you are done.`
+Do not tell me paying guarantees placement or streams. Tell me the submission
+URL and deadline now, and the decision with the curator's full feedback and fit
+rating once it arrives.`
 }
 
 export function curlFor(o: Order): string {
-  return `# See the 402 challenge. This does not pay it — paying needs a signature.
-curl -i -X POST "${o.base}/api/v1/playlists/${o.playlist}/spots/${o.spot}?term=${o.term}&network=base-sepolia" \\
+  return `# Quote the next review slot. Every slot costs the same.
+curl "${o.base}/api/v1/playlists/${o.playlist}/quote?next=1"
+
+# See the 402 challenge. This does not pay it: paying needs a signature.
+# The slot is the one the quote named; re-quote if it was taken.
+curl -i -X POST "${o.base}/api/v1/playlists/${o.playlist}/spots/${o.slot ?? '<slot>'}?network=base-sepolia" \\
   -H 'content-type: application/json' \\
-  -d '{"track_uri":"${o.trackUri}"}'
+  -d '{"track_uri":"${o.trackUri}","ai_usage":"${o.aiUsage}"}'
 
 # The payment-required header is base64 x402 requirements. Decode it:
-curl -sS -D - -o /dev/null -X POST "${o.base}/api/v1/playlists/${o.playlist}/spots/${o.spot}" \\
-  -H 'content-type: application/json' -d '{"track_uri":"${o.trackUri}"}' \\
+curl -sS -D - -o /dev/null -X POST "${o.base}/api/v1/playlists/${o.playlist}/spots/${o.slot ?? '<slot>'}" \\
+  -H 'content-type: application/json' -d '{"track_uri":"${o.trackUri}","ai_usage":"${o.aiUsage}"}' \\
   | grep -i '^payment-required:' | cut -d' ' -f2- | base64 -d`
 }
 
@@ -79,19 +90,21 @@ import { registerExactEvmScheme } from '@x402/evm/exact/client'
 
 const account = privateKeyToAccount(process.env.BUYER_PRIVATE_KEY as \`0x\${string}\`)
 
+// 1. Quote: the price and the buy URL come from the server, never from here.
+const quote = await fetch('${o.base}/api/v1/playlists/${o.playlist}/quote?next=1').then((r) => r.json())
+
 const client = new x402Client()
-client.setSpendControls({ maxAmountPerPayment: '$${o.price}' })
+client.setSpendControls({ maxAmountPerPayment: \`$\${quote.price.amount}\` })
 registerExactEvmScheme(client, { signer: account, networks: ['eip155:84532'] })
 
-const res = await wrapFetchWithPayment(fetch, client)(
-  '${o.base}/api/v1/playlists/${o.playlist}/spots/${o.spot}?term=${o.term}&network=base-sepolia',
-  {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ track_uri: '${o.trackUri}' }),
-  },
-)
-console.log(await res.json())`
+// 2. Pay for the review. The USDC waits in escrow until the curator decides.
+const res = await wrapFetchWithPayment(fetch, client)(quote.next_action.url, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ track_uri: '${o.trackUri}', ai_usage: '${o.aiUsage}' }),
+})
+const submission = await res.json()
+console.log(submission.status, submission.submission_url) // pending_review`
 }
 
 export default function HandToAgent({ order }: { order: Order }) {

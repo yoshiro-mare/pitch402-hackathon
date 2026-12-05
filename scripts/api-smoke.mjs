@@ -53,18 +53,24 @@ for (const page of ['/', '/agents', '/curator']) {
 const list = await get('/api/v1/playlists')
 check('playlists list includes demo', list.status === 200 && list.body?.playlists?.some((p) => p.id === 'demo'))
 const demo = await get('/api/v1/playlists/demo')
-check('playlist detail has 100 spots and tiers', demo.body?.spots_per_cycle === 100 && demo.body?.pricing?.tiers?.length === 4)
+check('playlist detail has 100 review slots and one flat price', demo.body?.spots_per_cycle === 100 && Number(demo.body?.pricing?.review_price) > 0 && demo.body?.pricing?.tiers === undefined, JSON.stringify(demo.body?.pricing))
+check('playlist detail shows genres, AI policy and vetting', Array.isArray(demo.body?.genres) && typeof demo.body?.ai_policy?.policy === 'string' && typeof demo.body?.vetting?.min_followers === 'number')
 check('missing playlist is 404', (await get('/api/v1/playlists/nope-nope')).status === 404)
 
+const reviewPrice = demo.body?.pricing?.review_price
 const q1 = await get('/api/v1/playlists/demo/quote?spot=1')
-check('spot 1 costs 10 USDC by default', q1.body?.price?.amount === '10', JSON.stringify(q1.body?.price))
-const q50 = await get('/api/v1/playlists/demo/quote?spot=50&term=3m')
-check('3-month term multiplies by 3', q50.body?.price?.amount === '3', JSON.stringify(q50.body?.price))
+const q50 = await get('/api/v1/playlists/demo/quote?spot=50')
+check('the price never depends on the slot', q1.body?.price?.amount === reviewPrice && q50.body?.price?.amount === reviewPrice, JSON.stringify([q1.body?.price, q50.body?.price]))
+check('a quote says it buys one review', q50.body?.price?.what === 'one review', JSON.stringify(q50.body?.price))
+check('a quote says the curator is paid either way', q50.body?.review?.model === 'pay_for_review', JSON.stringify(q50.body?.review).slice(0, 200))
 const next = await get('/api/v1/playlists/demo/quote?next=1')
-check('next=1 returns a free spot', Number.isInteger(next.body?.spot))
-check('spot 0 is refused', (await get('/api/v1/playlists/demo/quote?spot=0')).status === 400)
-check('spot 101 is refused', (await get('/api/v1/playlists/demo/quote?spot=101')).status === 400)
-check('unknown term is refused', (await get('/api/v1/playlists/demo/quote?spot=5&term=forever')).status === 400)
+check('next=1 returns a free slot', Number.isInteger(next.body?.spot))
+check('slot 0 is refused', (await get('/api/v1/playlists/demo/quote?spot=0')).status === 400)
+check('slot 101 is refused', (await get('/api/v1/playlists/demo/quote?spot=101')).status === 400)
+const q3m = await get('/api/v1/playlists/demo/quote?spot=5&term=3m')
+check('3m and 1y terms are no longer sold', q3m.status === 400 && q3m.body?.error?.code === 'term_not_offered', JSON.stringify(q3m.body).slice(0, 200))
+const qTier = await get('/api/v1/playlists/demo/quote?tier=top')
+check('tier quotes are refused', qTier.status === 400 && qTier.body?.error?.code === 'tiers_removed', JSON.stringify(qTier.body).slice(0, 200))
 
 // --- the x402 challenge --------------------------------------------------------
 const challenge = await buy(50)
@@ -76,11 +82,12 @@ try {
 } catch {}
 const accept = required?.accepts?.[0]
 check('402 carries a payment-required header', !!accept, header ?? 'none')
-check('x402 amount equals the quote (1 USDC, atomic)', accept?.amount === '1000000', accept?.amount)
+check('x402 amount equals the quote (atomic)', accept?.amount === q50.body?.price?.amount_atomic, `${accept?.amount} vs ${q50.body?.price?.amount_atomic}`)
 check('x402 network is Base Sepolia', accept?.network === 'eip155:84532', accept?.network)
 check('x402 asset is Base Sepolia USDC', accept?.asset?.toLowerCase() === '0x036cbd53842c5426634e7929541ec2318f3dcf7e', accept?.asset)
 
 check('malformed track is refused before payment', (await buy(51, '', { track_uri: 'not a track' })).status === 400)
+check('an unknown ai_usage is refused before payment', (await buy(53, '', { track_uri: TRACK, ai_usage: 'robots' })).status === 400)
 const hsk = await buy(52, '?network=hsk-testnet')
 check('HashKey testnet is advertised but not settled', hsk.status === 402 && hsk.body?.error === 'settlement_unavailable_on_network', JSON.stringify(hsk.body).slice(0, 200))
 
@@ -88,8 +95,6 @@ check('HashKey testnet is advertised but not settled', hsk.status === 402 && hsk
 const info = demo.body?.cycle_info
 check('playlist reports when its cycle ends', info && Date.parse(info.ends_at) > Date.parse(info.started_at), JSON.stringify(info))
 check('cycles are 30 days', info?.length_days === 30, String(info?.length_days))
-check('terms cover 1, 3 and 12 cycles', info?.terms?.cycle?.cycles === 1 && info?.terms?.['3m']?.cycles === 3 && info?.terms?.['1y']?.cycles === 12)
-check('quote says when the term would end', Date.parse(q50.body?.term_ends_at_if_placed_now) > Date.parse(info?.ends_at ?? 0), q50.body?.term_ends_at_if_placed_now)
 check('quote says who can buy', q50.body?.buyable_by === 'anyone', q50.body?.buyable_by)
 
 async function post(path, body) {
@@ -102,7 +107,7 @@ async function post(path, body) {
 }
 const wallet = '0x00000000000000000000000000000000000000aa'
 const early = await post('/api/v1/playlists/demo/waitlist', { wallet, track_uri: TRACK })
-check('the waitlist is closed while spots are free', early.status === 409 && early.body?.error?.code === 'cycle_open', JSON.stringify(early.body).slice(0, 200))
+check('the waitlist is closed while slots are free', early.status === 409 && early.body?.error?.code === 'cycle_open', JSON.stringify(early.body).slice(0, 200))
 const wl = await get(`/api/v1/playlists/demo/waitlist?wallet=${wallet}`)
 check('waitlist status is public', wl.status === 200 && wl.body?.next_cycle?.cycle === demo.body?.cycle + 1, JSON.stringify(wl.body).slice(0, 200))
 check('waitlist never serves contact details', !JSON.stringify(wl.body).includes('contact'))
@@ -117,8 +122,12 @@ check('unknown curator profile is 404', (await get('/api/v1/curators/cur_nope'))
 
 // --- review endpoints ------------------------------------------------------------
 check('unknown submission is 404', (await get('/api/v1/submissions/rcpt_nope')).status === 404)
-const accept401 = await fetch(`${base}/api/v1/submissions/rcpt_nope/accept`, { method: 'POST' })
-check('accept without a curator token is 401', accept401.status === 401)
+for (const action of ['accept', 'reject', 'cancel']) {
+  const r = await fetch(`${base}/api/v1/submissions/rcpt_nope/${action}`, { method: 'POST' })
+  check(`${action} without a curator token is 401`, r.status === 401, String(r.status))
+}
+const rate = await post('/api/v1/submissions/rcpt_nope/rate', { usefulness: 4, signature: '0x00' })
+check('rating an unknown submission is 404', rate.status === 404, String(rate.status))
 
 // --- CORS for browser agents -------------------------------------------------------
 const pre = await fetch(`${base}/api/v1/curator/me`, { method: 'OPTIONS' })

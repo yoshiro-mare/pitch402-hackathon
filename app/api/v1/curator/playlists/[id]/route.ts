@@ -2,7 +2,9 @@ import { type NextRequest } from 'next/server'
 import { baseUrl, error, json } from '@/lib/http'
 import { canManage, notYourPlaylist, requireCurator } from '@/lib/curator'
 import { parseName, parseWallet, serializeCuratorPlaylist } from '@/lib/curator-playlists'
-import { applyPricingEdit } from '@/lib/pricing'
+import { parseReviewPrice } from '@/lib/pricing'
+import { AI_POLICIES } from '@/config/pitch402.config'
+import { isAiPolicy, parseGenres } from '@/lib/listing'
 import { getPlaylist, listWaitlist, updatePlaylist, type PlaylistPatch, type WaitlistEntry } from '@/lib/store'
 
 export const dynamic = 'force-dynamic'
@@ -49,15 +51,16 @@ function curatorWaitlistView(e: WaitlistEntry) {
 }
 
 /**
- * Change a playlist's name, prices or payout wallet. Every field is optional:
+ * Change a playlist's listing. Every field is optional:
  *
  *   { "name": "...",
- *     "tiers": { "top": "25", "shelf": "2" },          // USDC per tier, by tier id
- *     "term_multipliers": { "3m": 3, "1y": 8 },        // cycle stays 1
- *     "payout_wallet": "0x..." }                        // wallet session only
+ *     "review_price": "2",                    // USDC per review, one flat price
+ *     "genres": ["indie pop", "lo-fi"],       // at most 5
+ *     "ai_policy": "disclosed",               // open | disclosed | no_generated | no_ai
+ *     "payout_wallet": "0x..." }              // wallet session only
  *
- * New prices apply to the next quote. Paid submissions keep the price they paid.
- * An agent key may change name and prices; only a wallet session may move payouts.
+ * A new price applies to the next quote. Paid submissions keep the price they
+ * paid. An agent key may change everything but the payout wallet.
  */
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const loaded = await load(req, (await params).id)
@@ -78,9 +81,23 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     patch.name = name.name
   }
   if (body.tiers !== undefined || body.term_multipliers !== undefined) {
-    const edited = applyPricingEdit(playlist.pricing, { tiers: body.tiers, term_multipliers: body.term_multipliers })
-    if ('error' in edited) return error(400, 'invalid_pricing', edited.error)
-    patch.pricing = edited.pricing
+    return error(400, 'tiers_removed', 'Price tiers and term multipliers were removed in v3. Set one flat "review_price".')
+  }
+  if (body.review_price !== undefined) {
+    const price = parseReviewPrice(body.review_price)
+    if ('error' in price) return error(400, 'invalid_pricing', price.error)
+    patch.pricing = { reviewPrice: price.price }
+  }
+  if (body.genres !== undefined) {
+    const genres = parseGenres(body.genres)
+    if ('error' in genres) return error(400, 'invalid_genres', genres.error)
+    patch.genres = genres.genres
+  }
+  if (body.ai_policy !== undefined) {
+    if (!isAiPolicy(body.ai_policy)) {
+      return error(400, 'invalid_ai_policy', `ai_policy must be one of ${AI_POLICIES.join(', ')}`)
+    }
+    patch.aiPolicy = body.ai_policy
   }
   if (body.payout_wallet !== undefined) {
     if (auth.kind === 'agent') {
@@ -91,7 +108,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     patch.curatorWallet = wallet.wallet
   }
   if (Object.keys(patch).length === 0) {
-    return error(400, 'nothing_to_change', 'Send at least one of name, tiers, term_multipliers, payout_wallet.')
+    return error(400, 'nothing_to_change', 'Send at least one of name, review_price, genres, ai_policy, payout_wallet.')
   }
 
   const updated = await updatePlaylist(playlist.id, patch)

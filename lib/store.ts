@@ -1,16 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import {
   DEFAULT_PRICING,
+  KEEP_WATCH_DAYS,
   SPOTS_PER_CYCLE,
   USDC_DECIMALS,
   WAITLIST_MAX,
   cycleLengthMs,
+  type AiPolicy,
+  type AiUsage,
   type NetworkId,
   type Pricing,
   type Term,
-  type Tier,
 } from '@/config/pitch402.config'
-import { serializePricing } from '@/lib/pricing'
 import { db, dbEnabled, isUniqueViolation } from '@/lib/db'
 
 /**
@@ -48,38 +49,61 @@ export type Placement = {
 }
 
 /**
- * Where a paid review stands. The spot is held while a review is active and
- * freed when it ends without a placement.
+ * Where a paid review stands. See docs/REVIEWS.md.
  *
+ * v3, pay for a decision:
  *   pending_review — paid and escrowed, the curator has not decided
- *   accepted       — the curator said yes, the track is not verified on the playlist yet
- *   placed         — verified on the playlist, escrow released to the curator
- *   rejected       — the curator said no, the artist was refunded
- *   expired        — the deadline passed without a verified placement, the artist was refunded
- *   completed      — placed, and its paid term has ended. The spot is free again.
- *   legacy         — sold under v1 (paid placement, no escrow)
+ *   accepted       — the curator said yes with a note and was paid; the track is added to their playlist
+ *   declined       — the curator said no with written feedback and a fit rating, and was paid
+ *   cancelled      — refunded in full before any decision (the curator passed, or the review could not be done)
+ *   expired        — no decision before the deadline; refunded in full
+ *
+ * History, kept so old receipts and the public record still read correctly:
+ *   placed         — v2: verified on the playlist, escrow released to the curator
+ *   rejected       — v2: the curator said no and the artist was refunded (curators were not paid to decline)
+ *   completed      — v2: placed, and its paid term has ended
+ *   legacy         — v1: paid placement, no escrow
  */
 export type SubmissionStatus =
   | 'pending_review'
   | 'accepted'
+  | 'declined'
+  | 'cancelled'
+  | 'expired'
   | 'placed'
   | 'rejected'
-  | 'expired'
   | 'completed'
   | 'legacy'
 
 export const SUBMISSION_STATUSES: SubmissionStatus[] = [
   'pending_review',
   'accepted',
+  'declined',
+  'cancelled',
+  'expired',
   'placed',
   'rejected',
-  'expired',
   'completed',
   'legacy',
 ]
 
-/** Statuses that hold a spot. */
-export const ACTIVE_STATUSES: SubmissionStatus[] = ['pending_review', 'accepted', 'placed', 'legacy']
+/**
+ * Statuses that hold a review slot in their cycle. A decided review used the
+ * curator's time, so it keeps its slot; a refunded one gives it back.
+ */
+export const ACTIVE_STATUSES: SubmissionStatus[] = ['pending_review', 'accepted', 'declined', 'placed', 'legacy']
+
+/**
+ * A curator's decision as recorded. `hash` is what went onchain in
+ * PitchEscrow.decide; feedbackPreimage() rebuilds the exact bytes it hashes.
+ */
+export type Feedback = {
+  accepted: boolean
+  text: string
+  /** 1 (not a fit) to 5 (perfect fit); required to decline, optional to accept */
+  fitRating: number | null
+  hash: string
+}
 
 export function isActive(status: SubmissionStatus): boolean {
   return ACTIVE_STATUSES.includes(status)
@@ -129,6 +153,13 @@ export type SoldSpot = {
   addedAt: string
   receiptId: string
   placement: Placement
+  /** the curator's decision, once made (v3) */
+  feedback: Feedback | null
+  /** the paying artist's rating of that feedback, 1 (useless) to 5 (very useful), signed by the payer */
+  artistRating: number | null
+  artistRatedAt: string | null
+  /** how the artist says AI was used in the track */
+  aiUsage: AiUsage
 }
 
 export type Receipt = SoldSpot & {
@@ -169,8 +200,12 @@ export type Playlist = {
   curatorWallet: string | null
   /** the curator account that owns this playlist, or null for an unclaimed one */
   curatorId: string | null
-  /** this playlist's prices; DEFAULT_PRICING until the curator edits them */
+  /** this playlist's review price; DEFAULT_PRICING until the curator sets it */
   pricing: Pricing
+  /** genre tags, lowercase, at most MAX_GENRES */
+  genres: string[]
+  /** how this playlist treats AI-made music */
+  aiPolicy: AiPolicy
   /** every submission this cycle, active or not. Use activeSold() for inventory. */
   sold: SoldSpot[]
 }
@@ -196,6 +231,7 @@ export type SellInput = {
   payer: string | null
   curatorWallet: string | null
   deadline: string | null
+  aiUsage: AiUsage
 }
 
 /** Fields of a submission that change after the sale. */
@@ -214,6 +250,9 @@ export type SubmissionPatch = Partial<
     | 'termCheckedAt'
     | 'termPresent'
     | 'removedEarlyAt'
+    | 'feedback'
+    | 'artistRating'
+    | 'artistRatedAt'
   >
 >
 
@@ -311,6 +350,10 @@ function buildReceipt(playlist: Playlist, input: SellInput, receiptId: string, a
     addedAt,
     receiptId,
     placement: { ...NEW_PLACEMENT },
+    feedback: null,
+    artistRating: null,
+    artistRatedAt: null,
+    aiUsage: input.aiUsage,
     id: receiptId,
     playlistId: playlist.id,
     currency: 'USDC',
@@ -344,50 +387,10 @@ export function spotsRemaining(playlist: Playlist): number {
   return playlist.spotsPerCycle - activeSold(playlist).length
 }
 
-/**
- * Lowest free spot inside one price band, or null when the band is sold out.
- * This is what a tier selection resolves to: the buyer picks the price, and the
- * cheapest unsold position at that price is what they are quoted.
- */
-export function firstFreeSpotInTier(playlist: Playlist, tier: Tier): number | null {
-  const last = Math.min(tier.to, playlist.spotsPerCycle)
-  for (let spot = tier.from; spot <= last; spot += 1) {
-    if (!isTaken(playlist, spot)) return spot
-  }
-  return null
-}
-
-/** How many spots in this band are still free. */
-export function tierRemaining(playlist: Playlist, tier: Tier): number {
-  const last = Math.min(tier.to, playlist.spotsPerCycle)
-  let free = 0
-  for (let spot = tier.from; spot <= last; spot += 1) {
-    if (!isTaken(playlist, spot)) free += 1
-  }
-  return free
-}
-
-/**
- * Where a spot's track belongs in the Spotify playlist right now.
- *
- * Not `spot - 1`: spots sell out of order, so spot 40 may be the first thing
- * ever placed. The index is the base offset plus however many lower-numbered
- * spots are already on the playlist, which keeps the playlist in spot order
- * whatever order the sales arrive in, and is never past the end of the list —
- * a position past the end is an error from Spotify.
- */
-export function placementIndex(playlist: Playlist, spot: number): number {
-  const placedBefore = playlist.sold.filter((s) => s.spot < spot && s.placement.status === 'placed').length
-  return playlist.spotifyBaseOffset + placedBefore
-}
-
-/** Tier ladder and term multipliers as served to agents: a playlist's own, or the defaults. */
-export function publicTerms(pricing: Pricing = DEFAULT_PRICING) {
-  return serializePricing(pricing)
-}
-
 /** Fields a curator can change on their playlist. */
-export type PlaylistPatch = Partial<Pick<Playlist, 'name' | 'curatorWallet' | 'pricing' | 'cycleStartedAt'>>
+export type PlaylistPatch = Partial<
+  Pick<Playlist, 'name' | 'curatorWallet' | 'pricing' | 'cycleStartedAt' | 'genres' | 'aiPolicy'>
+>
 
 export type NewPlaylist = { id: string; name: string; curator: string; curatorId: string; curatorWallet: string }
 
@@ -398,19 +401,12 @@ export class PlaylistExistsError extends Error {
   }
 }
 
-/** Stored form of a playlist's pricing: just the prices, so the fixed bands never drift. */
-function pricingToRow(pricing: Pricing) {
-  return {
-    tiers: Object.fromEntries(pricing.tiers.map((t) => [t.id, t.price])),
-    term_multipliers: pricing.termMultipliers,
-  }
-}
-
-function pricingFromRow(tiers: Record<string, string> | null, multipliers: Record<string, number> | null): Pricing {
-  return {
-    tiers: DEFAULT_PRICING.tiers.map((t) => (tiers?.[t.id] ? { ...t, price: tiers[t.id] } : t)),
-    termMultipliers: { ...DEFAULT_PRICING.termMultipliers, ...(multipliers ?? {}) } as Pricing['termMultipliers'],
-  }
+/**
+ * A playlist's review price. The v2 tier columns (tiers, term_multipliers) are
+ * left in the database for history and no longer read.
+ */
+function pricingFromRow(reviewPrice: string | null): Pricing {
+  return { reviewPrice: reviewPrice ?? DEFAULT_PRICING.reviewPrice }
 }
 
 function emptyPlaylist(input: NewPlaylist): Playlist {
@@ -432,6 +428,8 @@ function emptyPlaylist(input: NewPlaylist): Playlist {
     curatorWallet: input.curatorWallet,
     curatorId: input.curatorId,
     pricing: DEFAULT_PRICING,
+    genres: [],
+    aiPolicy: 'open',
     sold: [],
   }
 }
@@ -461,6 +459,8 @@ function seed(): {
     curatorWallet: null,
     curatorId: null,
     pricing: DEFAULT_PRICING,
+    genres: [],
+    aiPolicy: 'open',
     sold: [],
   }
   return { playlists: new Map([[demo.id, demo]]), receipts: new Map(), waitlist: new Map() }
@@ -530,7 +530,7 @@ const memory = {
   },
 
   async listUnfinished(): Promise<Receipt[]> {
-    return [...state.receipts.values()].filter((r) => r.status === 'pending_review' || r.status === 'accepted')
+    return [...state.receipts.values()].filter((r) => r.status === 'pending_review')
   },
 
   async createPlaylist(input: NewPlaylist): Promise<Playlist> {
@@ -601,9 +601,7 @@ const memory = {
   },
 
   async listTermWork(): Promise<Receipt[]> {
-    return [...state.receipts.values()].filter(
-      (r) => (r.status === 'placed' || r.status === 'completed') && r.placement.status === 'placed',
-    )
+    return [...state.receipts.values()].filter(needsTermCheck)
   },
 
   async joinWaitlist(input: WaitlistInput): Promise<{ entry: WaitlistEntry; created: boolean }> {
@@ -630,17 +628,31 @@ const memory = {
 
 /**
  * What a cycle change does to one submission:
- *   carry    — keeps its spot number in the new cycle (a review still in
- *              progress, or a placement whose term covers the new cycle)
- *   complete — a placement whose term has ended
- *   leave    — anything that no longer holds a spot
+ *   carry    — keeps its slot number in the new cycle: a review still in
+ *              progress, or a v2 placement whose paid term covers the new cycle
+ *   complete — a v2 placement whose paid term has ended
+ *   leave    — everything else, including v3 decisions: they used their
+ *              cycle's slot and are done
  */
 export function rollover(s: SoldSpot, to: number): 'carry' | 'complete' | 'leave' {
-  if (s.status === 'pending_review' || s.status === 'accepted') return 'carry'
+  if (s.status === 'pending_review') return 'carry'
   if (s.status === 'placed' || s.status === 'legacy') {
     return (s.lastCycle ?? s.holdsCycle) >= to ? 'carry' : 'complete'
   }
   return 'leave'
+}
+
+/**
+ * Submissions the daily check reads the curator's playlist for:
+ *   - v2 placements, live or finished but still on Spotify (their paid term)
+ *   - v3 accepted tracks on the playlist, for KEEP_WATCH_DAYS after they were
+ *     added, so the public record can say whether curators keep what they accept
+ */
+export function needsTermCheck(r: Receipt, now = Date.now()): boolean {
+  if (r.placement.status !== 'placed') return false
+  if (r.status === 'placed' || r.status === 'completed') return true
+  if (r.status !== 'accepted' || !r.placement.placedAt) return false
+  return now - Date.parse(r.placement.placedAt) <= KEEP_WATCH_DAYS * 86_400_000
 }
 
 function newWaitlistEntry(input: WaitlistInput): WaitlistEntry {
@@ -677,8 +689,9 @@ type PlaylistRow = {
   spotify_connected_at: string | null
   curator_wallet: string | null
   curator_id: string | null
-  tiers: Record<string, string> | null
-  term_multipliers: Record<string, number> | null
+  review_price: string | null
+  genres: string[] | null
+  ai_policy: string | null
 }
 
 type SpotRow = {
@@ -710,6 +723,10 @@ type SpotRow = {
   term_checked_at: string | null
   term_present: boolean | null
   removed_early_at: string | null
+  feedback: { accepted: boolean; text: string; fit_rating: number | null; hash: string } | null
+  artist_rating: number | null
+  artist_rated_at: string | null
+  ai_usage: string | null
 }
 
 type WaitlistRow = {
@@ -766,6 +783,12 @@ function toSold(row: SpotRow): SoldSpot {
     addedAt: row.added_at,
     receiptId: row.id,
     placement: row.placement,
+    feedback: row.feedback
+      ? { accepted: row.feedback.accepted, text: row.feedback.text, fitRating: row.feedback.fit_rating, hash: row.feedback.hash }
+      : null,
+    artistRating: row.artist_rating,
+    artistRatedAt: row.artist_rated_at,
+    aiUsage: (row.ai_usage ?? 'not_stated') as AiUsage,
   }
 }
 
@@ -800,7 +823,9 @@ function toPlaylist(row: PlaylistRow, sold: SoldSpot[]): Playlist {
     spotsPerCycle: row.spots_per_cycle,
     curatorWallet: row.curator_wallet,
     curatorId: row.curator_id,
-    pricing: pricingFromRow(row.tiers, row.term_multipliers),
+    pricing: pricingFromRow(row.review_price),
+    genres: row.genres ?? [],
+    aiPolicy: (row.ai_policy ?? 'open') as AiPolicy,
     sold: [...sold].sort((a, b) => a.spot - b.spot),
   }
 }
@@ -872,6 +897,7 @@ const postgres = {
         payer: receipt.payer,
         curator_wallet: receipt.curatorWallet,
         deadline: receipt.deadline,
+        ai_usage: receipt.aiUsage,
       })
       .select()
       .single()
@@ -929,6 +955,13 @@ const postgres = {
     if (patch.termCheckedAt !== undefined) row.term_checked_at = patch.termCheckedAt
     if (patch.termPresent !== undefined) row.term_present = patch.termPresent
     if (patch.removedEarlyAt !== undefined) row.removed_early_at = patch.removedEarlyAt
+    if (patch.feedback !== undefined) {
+      row.feedback = patch.feedback
+        ? { accepted: patch.feedback.accepted, text: patch.feedback.text, fit_rating: patch.feedback.fitRating, hash: patch.feedback.hash }
+        : null
+    }
+    if (patch.artistRating !== undefined) row.artist_rating = patch.artistRating
+    if (patch.artistRatedAt !== undefined) row.artist_rated_at = patch.artistRatedAt
     const { error } = await db().from('spots').update(row).eq('id', receiptId)
     if (error) throw new Error(`updateSubmission: ${error.message}`)
     if (patch.status !== undefined) {
@@ -938,7 +971,7 @@ const postgres = {
   },
 
   async listUnfinished(): Promise<Receipt[]> {
-    const { data, error } = await db().from('spots').select('*').in('status', ['pending_review', 'accepted'])
+    const { data, error } = await db().from('spots').select('*').eq('status', 'pending_review')
     if (error) throw new Error(`listUnfinished: ${error.message}`)
     return (data ?? []).map((row) => toReceipt(row as SpotRow))
   },
@@ -962,7 +995,9 @@ const postgres = {
     const row: Record<string, unknown> = {}
     if (patch.name !== undefined) row.name = patch.name
     if (patch.curatorWallet !== undefined) row.curator_wallet = patch.curatorWallet
-    if (patch.pricing !== undefined) Object.assign(row, pricingToRow(patch.pricing))
+    if (patch.pricing !== undefined) row.review_price = patch.pricing.reviewPrice
+    if (patch.genres !== undefined) row.genres = patch.genres
+    if (patch.aiPolicy !== undefined) row.ai_policy = patch.aiPolicy
     if (patch.cycleStartedAt !== undefined) row.cycle_started_at = patch.cycleStartedAt
     const { error } = await db().from('playlists').update(row).eq('id', id)
     if (error) throw new Error(`updatePlaylist: ${error.message}`)
@@ -1013,8 +1048,8 @@ const postgres = {
   },
 
   /**
-   * One transaction in Postgres (pitch402_advance_cycle in
-   * 004_cycles_waitlist.sql): it locks the playlist row, rolls submissions
+   * One transaction in Postgres (pitch402_advance_cycle, last
+   * redefined in 005_pay_for_decision.sql): it locks the playlist row, rolls submissions
    * over or completes them, and moves the cycle. Two servers advancing the
    * same playlist at once do the work once; the second sees the new cycle and
    * does nothing.
@@ -1037,10 +1072,10 @@ const postgres = {
     const { data, error } = await db()
       .from('spots')
       .select('*')
-      .in('status', ['placed', 'completed'])
+      .in('status', ['placed', 'completed', 'accepted'])
       .eq('placement->>status', 'placed')
     if (error) throw new Error(`listTermWork: ${error.message}`)
-    return (data ?? []).map((row) => toReceipt(row as SpotRow))
+    return (data ?? []).map((row) => toReceipt(row as SpotRow)).filter((r) => needsTermCheck(r))
   },
 
   async joinWaitlist(input: WaitlistInput): Promise<{ entry: WaitlistEntry; created: boolean }> {

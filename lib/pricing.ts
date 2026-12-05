@@ -1,23 +1,22 @@
 import {
   DEFAULT_PRICING,
   DEFAULT_TERM,
-  MAX_TERM_MULTIPLIER,
-  MAX_TIER_PRICE_USDC,
+  MAX_REVIEW_PRICE_USDC,
   USDC_DECIMALS,
   type Pricing,
   type Term,
-  type Tier,
-  type TierId,
 } from '@/config/pitch402.config'
 
+/**
+ * One review at one playlist's price. Since v3 the price does not depend on
+ * the slot number or on how long a track would stay: paying more for a better
+ * position or a longer stay would be paying for placement.
+ */
 export type Price = {
   currency: 'USDC'
   decimals: number
-  /** tier base price in whole USDC, decimal string */
-  base: string
   term: Term
-  multiplier: number
-  /** base * multiplier, decimal string, e.g. "30" */
+  /** decimal string, e.g. "2" */
   amount: string
   /** same value in USDC's smallest unit (6 decimals), decimal string */
   amountAtomic: string
@@ -28,9 +27,7 @@ export function serializePrice(price: Price) {
   return {
     currency: price.currency,
     decimals: price.decimals,
-    tier_base: price.base,
-    term: price.term,
-    multiplier: price.multiplier,
+    what: 'one review',
     amount: price.amount,
     amount_atomic: price.amountAtomic,
   }
@@ -56,93 +53,35 @@ export function fromAtomic(atomic: bigint, decimals = USDC_DECIMALS): string {
 }
 
 /**
- * Price a spot. This is the quote price only — the price a buyer actually pays
- * is snapshotted at payment time and never repriced afterwards.
+ * Price one review. This is the quote price only: the price a buyer actually
+ * pays is snapshotted at payment time and never repriced afterwards.
  */
-export function priceFor(spot: number, term: Term = DEFAULT_TERM, pricing: Pricing = DEFAULT_PRICING): Price {
-  const tier = tierForSpot(pricing, spot)
-  const multiplier = pricing.termMultipliers[term]
-  const amountAtomic = toAtomic(tier.price) * BigInt(multiplier)
+export function priceFor(pricing: Pricing = DEFAULT_PRICING): Price {
+  const amountAtomic = toAtomic(pricing.reviewPrice)
   return {
     currency: 'USDC',
     decimals: USDC_DECIMALS,
-    base: tier.price,
-    term,
-    multiplier,
+    term: DEFAULT_TERM,
     amount: fromAtomic(amountAtomic),
     amountAtomic: amountAtomic.toString(),
   }
 }
 
-/** The tier a spot falls in, under one playlist's pricing. */
-export function tierForSpot(pricing: Pricing, spot: number): Tier {
-  const tier = pricing.tiers.find((t) => spot >= t.from && spot <= t.to)
-  if (!tier) throw new Error(`no tier configured for spot ${spot}`)
-  return tier
-}
-
-export function tierIn(pricing: Pricing, id: TierId): Tier | null {
-  return pricing.tiers.find((t) => t.id === id) ?? null
-}
-
-/** Tier ladder and term multipliers as served to agents. */
+/** A playlist's pricing as served to agents. */
 export function serializePricing(pricing: Pricing) {
   return {
-    tiers: pricing.tiers.map((t) => ({ id: t.id, label: t.label, from: t.from, to: t.to, price: t.price, currency: 'USDC' })),
-    termMultipliers: pricing.termMultipliers,
+    review_price: pricing.reviewPrice,
+    currency: 'USDC',
+    note: 'One flat price per review, set by the curator. It buys a decision with feedback, not a playlist position.',
   }
 }
 
-/**
- * Apply a curator's price edit on top of the current pricing. Only tier prices
- * and term multipliers can change; bands stay fixed. Returns an error message
- * instead of throwing, so the route can answer 400 with it.
- */
-export function applyPricingEdit(
-  current: Pricing,
-  edit: { tiers?: unknown; term_multipliers?: unknown },
-): { pricing: Pricing } | { error: string } {
-  let tiers = current.tiers
-  if (edit.tiers !== undefined) {
-    if (typeof edit.tiers !== 'object' || edit.tiers === null || Array.isArray(edit.tiers)) {
-      return { error: 'tiers must be an object of tier id to price, e.g. {"top":"25","shelf":"2"}' }
-    }
-    const prices = edit.tiers as Record<string, unknown>
-    for (const id of Object.keys(prices)) {
-      if (!current.tiers.some((t) => t.id === id)) return { error: `unknown tier "${id}"` }
-    }
-    const updated: Tier[] = []
-    for (const t of current.tiers) {
-      const raw = prices[t.id]
-      if (raw === undefined) {
-        updated.push(t)
-        continue
-      }
-      const price = typeof raw === 'number' ? String(raw) : raw
-      if (typeof price !== 'string' || !/^\d+(\.\d{1,6})?$/.test(price) || toAtomic(price) === 0n) {
-        return { error: `price for "${t.id}" must be a positive USDC amount with at most 6 decimals` }
-      }
-      if (Number(price) > MAX_TIER_PRICE_USDC) return { error: `price for "${t.id}" is above ${MAX_TIER_PRICE_USDC} USDC` }
-      updated.push({ ...t, price })
-    }
-    tiers = updated
+/** Check a review price a curator typed. Returns the normalized price or an error message. */
+export function parseReviewPrice(raw: unknown): { price: string } | { error: string } {
+  const price = typeof raw === 'number' ? String(raw) : raw
+  if (typeof price !== 'string' || !/^\d+(\.\d{1,6})?$/.test(price.trim()) || toAtomic(price.trim()) === BigInt(0)) {
+    return { error: 'review_price must be a positive USDC amount with at most 6 decimals, e.g. "2" or "1.5"' }
   }
-
-  let termMultipliers = current.termMultipliers
-  if (edit.term_multipliers !== undefined) {
-    if (typeof edit.term_multipliers !== 'object' || edit.term_multipliers === null) {
-      return { error: 'term_multipliers must be an object like {"3m":3,"1y":10}' }
-    }
-    const next = { ...current.termMultipliers }
-    for (const [term, value] of Object.entries(edit.term_multipliers as Record<string, unknown>)) {
-      if (!(term in next)) return { error: `unknown term "${term}"` }
-      if (term === 'cycle' && value !== 1) return { error: 'the cycle multiplier is always 1' }
-      if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > MAX_TERM_MULTIPLIER) {
-        return { error: `multiplier for "${term}" must be a whole number from 1 to ${MAX_TERM_MULTIPLIER}` }
-      }
-      next[term as Term] = value
-    }
-    termMultipliers = next
-  }
-  return { pricing: { tiers, termMultipliers } }
+  if (Number(price) > MAX_REVIEW_PRICE_USDC) return { error: `review_price is above ${MAX_REVIEW_PRICE_USDC} USDC` }
+  return { price: fromAtomic(toAtomic(price.trim())) }
 }
