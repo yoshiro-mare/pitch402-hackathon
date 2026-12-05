@@ -17,5 +17,6 @@ export function json(body: unknown, init?: ResponseInit): Response {
 }
 
 export function error(status: number, code: string, message: string, extra?: Record<string, unknown>): Response {
-  return json({ error: { code, message, ...extra } }, { status })
+  // code and message last, so an extra field can never overwrite them.
+  return json({ error: { ...extra, code, message } }, { status })
 }

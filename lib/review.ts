@@ -285,7 +285,7 @@ export async function rateFeedback(receipt: Receipt, usefulness: unknown, signat
   }
   if (typeof signature !== 'string' || !/^0x[0-9a-fA-F]+$/.test(signature)) {
     throw new ReviewError(400, 'invalid_signature', 'signature must be a 0x hex signature of the rating message', {
-      message: ratingMessage(receipt.id, usefulness),
+      sign_this: ratingMessage(receipt.id, usefulness),
     })
   }
   if (!receipt.payer) {
@@ -302,7 +302,7 @@ export async function rateFeedback(receipt: Receipt, usefulness: unknown, signat
   if (!valid) {
     throw new ReviewError(403, 'not_the_payer', 'The signature is not from the wallet that paid for this review.', {
       payer: receipt.payer,
-      message,
+      sign_this: message,
     })
   }
   await update(receipt, { artistRating: usefulness, artistRatedAt: new Date().toISOString() })

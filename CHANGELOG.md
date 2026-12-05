@@ -21,9 +21,19 @@ The first full v3 run on <https://pitch402-hackathon.vercel.app> (2026-12-05), s
 | **The agent wallet's Privy policy gets a second, narrow rule** ([agent/allow-rating.ts](agent/allow-rating.ts), `npm run agent:allow-rating`): `personal_sign` only for messages starting with `Pitch402: I rate the feedback on submission ` and at most 160 bytes. Run with the project owner's approval | The run found that the policy, which allowed only the USDC payment, refused the rating signature, so the documented "an agent can rate on its own" was not true. Checked after: a Sign-In with Ethereum message and an over-length rating message are still refused |
 | **`agent/rate-feedback.ts`** (`npm run agent:rate -- --submission rcpt_… --usefulness 4`) signs the exact message the submission asks for and posts it. The buyer script now points to it | Rating is a step of the agent's flow, not a manual curl |
 
-Not yet run live: a decline (the same `decide` call with `accepted = false`, covered by the contract tests), and a rating
-signed by a wallet that did not pay (refused in code by `verifyMessage` against the payer; the submission used here was
-already rated).
+**Decline, run the same day** (`rcpt_a851f1bdb24242aa93cc14c304031214`, a second 2 USDC review):
+
+| Step | Evidence |
+|---|---|
+| A 4-word decline and a decline without a fit rating were refused (`invalid_feedback`), the submission stayed pending and the escrow still held 2 USDC | Contract balance before and after |
+| A 39-word decline with fit rating 2: `ReviewDecided` with `accepted = false` paid 1.8 USDC to the curator and the 0.2 fee, the same as an accept; escrow back to 0; nothing written to Spotify | [payout](https://sepolia.basescan.org/tx/0xbe9f70eb76cb046232a9f36299670259a254dab6a4cd02b0264a429d50719ea9), decoded event |
+| `keccak256(decision.hash_preimage)` equals the event's `feedbackHash` | Hashed locally |
+| A rating correctly signed by a fresh wallet that did not pay was refused (`not_the_payer`); the paying agent's rating (4/5) was accepted | `POST …/rate` |
+| Curator record: 8 reviews, 4 accepted, 4 declined, 2 ratings; 10 USDC reviewed = 7 paid + 3 refunded + 0 held | `GET /api/v1/curators/{id}` |
+
+| Fix found by the run | Why |
+|---|---|
+| **Error bodies keep their own `code` and `message`.** `lib/http.ts` spread extra fields after them, and the two rating errors carried the text to sign under `message`, so a refused rater saw the rating text instead of "The signature is not from the wallet that paid for this review". The extra field is now `sign_this`, and the helper puts `code` and `message` last so no extra can overwrite them | The receipt card shows `error.message` to the artist |
 
 ## v3: the artist pays for a review, and the curator is paid for deciding
 
