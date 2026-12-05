@@ -59,6 +59,16 @@ type Stats = {
   reviews: { decided: number }
   usdc: { paid_to_curators: string | number; refunded_to_artists: string | number }
   median_response_hours: number | null
+  median_response_minutes?: number | null
+}
+
+/** Under an hour, a median in hours rounds to 0, which reads as made up; show minutes instead. */
+function medianTile(stats: { median_response_hours: number | null; median_response_minutes?: number | null }) {
+  const h = stats.median_response_hours
+  const min = stats.median_response_minutes
+  if (h === null) return { label: 'Median response', value: '—', unit: undefined }
+  if (h < 1 && typeof min === 'number') return { label: 'Median response', value: String(Math.max(min, 1)), unit: min <= 1 ? 'minute' : 'minutes' }
+  return { label: 'Median response', value: String(h), unit: 'hours' }
 }
 
 export default function Landing() {
@@ -430,7 +440,7 @@ function LiveCounters({ stats }: { stats: Stats }) {
     { label: 'Reviews decided', value: String(stats.reviews.decided) },
     { label: 'Paid to curators', value: usd(stats.usdc.paid_to_curators), unit: 'USDC' },
     { label: 'Refunded to artists', value: usd(stats.usdc.refunded_to_artists), unit: 'USDC' },
-    { label: 'Median response', value: stats.median_response_hours === null ? '—' : String(stats.median_response_hours), unit: stats.median_response_hours === null ? undefined : 'hours' },
+    medianTile(stats),
   ]
   return (
     <div style={{ marginTop: 28 }}>

@@ -95,6 +95,8 @@ export function computeStats(all: Receipt[], now = Date.now()) {
       curator_share: Number(BigInt(10_000) - feeBps) / 10_000,
     },
     median_response_hours: m === null ? null : round(m, 1),
+    /** the same median in whole minutes, for decisions that come back in under an hour */
+    median_response_minutes: m === null ? null : Math.round(m * 60),
     feedback: {
       rated: ratings.length,
       average_usefulness: ratings.length > 0 ? round(ratings.reduce((a, b) => a + b, 0) / ratings.length, 2) : null,

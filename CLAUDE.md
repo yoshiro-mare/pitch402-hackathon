@@ -13,6 +13,10 @@ Curator is paid either way (price minus 10% fee, snapshotted onchain). Never pay
 Cancel (curator passes) or no decision by the deadline: full refund to the paying wallet.
 keccak256 of the decision text goes onchain in ReviewDecided.
 The paying wallet rates feedback usefulness 1-5 with a signature; ratings feed curator stats.
+Near-duplicate feedback (Jaccard of word 3-grams >= 0.8, 20+ words) is refused before payment.
+The paying wallet may file one signed complaint within 7 days (copy_paste | did_not_listen |
+off_topic | abusive); disagreeing with a decision is never a valid reason. The operator rules;
+upheld = Pitch402 refunds from its fees, refund tx verified onchain. 3 upheld in 90 days suspends selling.
 
 Price: flat per playlist, default 2 USDC, curator-editable. No tiers, no term multipliers.
 Price is snapshotted at payment. Never reprice a paid review.
@@ -33,6 +37,9 @@ Legacy statuses (v2 placed/rejected/completed, v1 legacy) are history; keep them
 - GET /api/v1/submissions/:id   (receipts/:id is an alias)
 - POST /api/v1/submissions/:id/accept | reject | cancel   (curator)
 - POST /api/v1/submissions/:id/rate   (paying wallet, signed)
+- POST /api/v1/submissions/:id/complain   (paying wallet, signed, within 7 days)
+- POST /api/v1/submissions/:id/complaint/resolve   (operator only)
+- GET /api/v1/stats   (platform totals, v3 reviews)
 - GET /api/v1/curators/:id
 - GET /.well-known/agent.json
 - GET /llms.txt

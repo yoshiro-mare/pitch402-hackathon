@@ -60,7 +60,9 @@ check('missing playlist is 404', (await get('/api/v1/playlists/nope-nope')).stat
 const reviewPrice = demo.body?.pricing?.review_price
 const q1 = await get('/api/v1/playlists/demo/quote?spot=1')
 const q50 = await get('/api/v1/playlists/demo/quote?spot=50')
-check('the price never depends on the slot', q1.body?.price?.amount === reviewPrice && q50.body?.price?.amount === reviewPrice, JSON.stringify([q1.body?.price, q50.body?.price]))
+// A taken slot (e.g. on production) answers spot_taken with next_price instead of price.
+const priceOf = (q) => (q.body?.price ?? q.body?.next_price)?.amount
+check('the price never depends on the slot', priceOf(q1) === reviewPrice && priceOf(q50) === reviewPrice, JSON.stringify([q1.body, q50.body?.price]).slice(0, 300))
 check('a quote says it buys one review', q50.body?.price?.what === 'one review', JSON.stringify(q50.body?.price))
 check('a quote says the curator is paid either way', q50.body?.review?.model === 'pay_for_review', JSON.stringify(q50.body?.review).slice(0, 200))
 const next = await get('/api/v1/playlists/demo/quote?next=1')
