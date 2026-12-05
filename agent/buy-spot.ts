@@ -3,6 +3,12 @@
  *
  *   node --env-file=.env.local agent/buy-spot.ts --track spotify:track:4cOdK2wGLETKBW3PvgPWqT
  *   node --env-file=.env.local agent/buy-spot.ts --playlist demo --ai-usage assisted --track <uri>
+ *   node --env-file=.env.local agent/buy-spot.ts --pay-with ETH --track <uri>
+ *
+ * --pay-with ETH: the wallet holds ETH, not (enough) USDC. The quote then
+ * carries a Uniswap swap (Trading API, exact output) that puts the missing
+ * USDC in this wallet; the agent sends it, waits for it, and pays the 402 as
+ * usual. The review is still priced and escrowed in USDC.
  *
  * What it buys is a review, not a placement: within the deadline the curator
  * accepts (the track is added to their own Spotify playlist) or declines with
@@ -20,8 +26,9 @@
  * Only the second one survives a compromised agent, which is why both exist.
  */
 import { wrapFetchWithPayment, decodePaymentResponseHeader } from '@x402/fetch'
-import type { Hex } from 'viem'
-import { env, optionalEnv, payingClient, privyClient } from './privy.ts'
+import { createPublicClient, http, parseEther, toHex, type Hex } from 'viem'
+import { baseSepolia } from 'viem/chains'
+import { BASE_SEPOLIA_CAIP2, UNIVERSAL_ROUTER, env, optionalEnv, payingClient, privyClient } from './privy.ts'
 
 const AI_USAGES = ['none', 'assisted', 'generated'] as const
 
@@ -30,6 +37,7 @@ type Args = {
   playlist: string
   track: string
   aiUsage: string
+  payWith: string | null
 }
 
 function parseArgs(argv: string[]): Args {
@@ -46,6 +54,8 @@ function parseArgs(argv: string[]): Args {
     track: flag('track') ?? 'spotify:track:4cOdK2wGLETKBW3PvgPWqT',
     // Say how the track was made. A playlist's AI policy can refuse it, before any payment.
     aiUsage: flag('ai-usage') ?? optionalEnv('PITCH402_AI_USAGE') ?? 'none',
+    // Hold ETH instead of USDC: swap through Uniswap first. USDC (or nothing) means no swap.
+    payWith: (flag('pay-with') ?? optionalEnv('PITCH402_PAY_WITH'))?.toUpperCase() ?? null,
   }
 }
 
@@ -61,7 +71,10 @@ async function main() {
 
   // Step 1: quote. Free and unauthenticated. It names the price of one review
   // and the URL to pay at, so the agent never guesses either.
-  const quoteUrl = `${args.baseUrl}/api/v1/playlists/${args.playlist}/quote?next=1&network=base-sepolia&track_uri=${encodeURIComponent(args.track)}`
+  const payWith = args.payWith && args.payWith !== 'USDC' ? args.payWith : null
+  const quoteUrl =
+    `${args.baseUrl}/api/v1/playlists/${args.playlist}/quote?next=1&network=base-sepolia&track_uri=${encodeURIComponent(args.track)}` +
+    (payWith ? `&pay_with=${payWith}&payer=${address}` : '')
   const quoteRes = await fetch(quoteUrl)
   const quote = (await quoteRes.json()) as Record<string, any>
 
@@ -84,11 +97,15 @@ async function main() {
   console.log(`Wallet  ${address}`)
   console.log()
 
+  const privy = privyClient()
+
+  // Step 1b (optional): fund. Swap ETH into the exact missing USDC through Uniswap.
+  if (payWith) await fundWithUniswap(privy, walletId, quote.payment?.funding)
+
   // Step 2: pay. wrapFetchWithPayment does the 402 dance — the first request
   // comes back 402 with payment requirements, the Privy wallet signs an
   // EIP-3009 authorization for exactly that amount, the request is retried
   // with the payment header, and the facilitator settles it into escrow.
-  const privy = privyClient()
   const client = payingClient({ privy, walletId, address, maxUsdc })
   const fetchWithPayment = wrapFetchWithPayment(fetch, client)
 
@@ -122,6 +139,46 @@ async function main() {
     console.log(`  payment   https://sepolia.basescan.org/tx/${(settlement as any).transaction}`)
   }
   console.log(`  once decided, rate the feedback: npm run agent:rate -- --submission ${body.submission_id} --usefulness <1-5>`)
+}
+
+/**
+ * Send the Uniswap swap the quote handed back, from the agent's Privy wallet.
+ * Checked here as well as by the wallet policy: Universal Router only, Base
+ * Sepolia only, ETH value under the cap. Waits for the receipt so the USDC is
+ * in the wallet before the 402 is signed.
+ */
+async function fundWithUniswap(privy: ReturnType<typeof privyClient>, walletId: string, funding: Record<string, any> | undefined) {
+  if (!funding?.available) {
+    throw new Error(`Uniswap funding unavailable: ${funding?.reason ?? 'no funding block in the quote'}${funding?.detail ? ` (${funding.detail})` : ''}`)
+  }
+  if (!funding.needed) {
+    console.log(`Funding ${funding.message}`)
+    return
+  }
+  const tx = funding.transaction as { to: string; data: Hex; value: string; chain_id: number }
+  const maxWei = parseEther(optionalEnv('PITCH402_AGENT_MAX_SWAP_ETH') ?? '0.01')
+  if (tx.to.toLowerCase() !== UNIVERSAL_ROUTER.toLowerCase()) throw new Error(`Refusing swap to ${tx.to}: not the Universal Router`)
+  if (tx.chain_id !== 84532) throw new Error(`Refusing swap on chain ${tx.chain_id}`)
+  if (BigInt(tx.value) > maxWei) throw new Error(`Refusing swap of ${tx.value} wei: above PITCH402_AGENT_MAX_SWAP_ETH`)
+
+  console.log(`Funding swap ${funding.amount_in.formatted} ${funding.amount_in.symbol} -> ${Number(funding.usdc_out_atomic) / 1e6} USDC on Uniswap`)
+  if (funding.route) console.log(`        route ${funding.route}`)
+  const sent = await privy.wallets().ethereum().sendTransaction(walletId, {
+    caip2: BASE_SEPOLIA_CAIP2,
+    params: {
+      transaction: {
+        to: tx.to,
+        data: tx.data,
+        value: toHex(BigInt(tx.value)),
+        chain_id: 84532,
+      },
+    },
+  } as never)
+  const reader = createPublicClient({ chain: baseSepolia, transport: http(optionalEnv('BASE_SEPOLIA_RPC_URL') ?? 'https://sepolia.base.org') })
+  const receipt = await reader.waitForTransactionReceipt({ hash: sent.hash as Hex })
+  if (receipt.status !== 'success') throw new Error(`Uniswap swap reverted: https://sepolia.basescan.org/tx/${sent.hash}. Re-run to re-quote.`)
+  console.log(`        swapped https://sepolia.basescan.org/tx/${sent.hash}`)
+  console.log()
 }
 
 main().catch((err: unknown) => {

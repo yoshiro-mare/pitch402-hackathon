@@ -2,6 +2,32 @@
 
 Written for: judges and reviewers of the Pitch402 submission.
 
+## Uniswap, part 1: pay with ETH
+
+Decided with the project owner on 2026-12-05, for the Uniswap prize (Continuity track). Full design:
+[docs/UNISWAP.md](docs/UNISWAP.md). Feedback to Uniswap: [FEEDBACK.md](FEEDBACK.md).
+
+| Decision | Chosen | Why |
+|---|---|---|
+| Where Uniswap goes | **At the edges of the escrow only.** Artists and agents pay with ETH; curators are paid in ETH or WETH (part 2). Inside PitchEscrow everything stays USDC | The price snapshot, the 10% fee, refunds and complaints all keep working unchanged. Nothing about "paid the same for yes and no" moves |
+| How a buyer swaps | **Into their own wallet, then the usual x402 payment** | x402's `exact` scheme needs the payer's EIP-3009 signature. A swap straight into the escrow would arrive as a plain transfer, with no proof of who paid, and refunds, ratings and complaints depend on that |
+| First token | **Native ETH** | No approval, no Permit2 signature: one transaction, and one narrow rule in the agent's wallet policy |
+| A v4 hook | **Not built** | One contract, no token, no AMM. A hook would need our own pool and liquidity, and sees the router, not the artist |
+
+| Change | Why |
+|---|---|
+| **`?pay_with=ETH&payer=0x…` on the quote** ([quote route](app/api/v1/playlists/[id]/quote/route.ts)): `payment.funding` carries a Universal Router transaction that puts exactly the missing USDC in the payer's wallet, the ETH it costs, the route and the provider. `needed: false` when the wallet already holds the price | An agent that holds ETH but no USDC can still buy a review on its own. The quote stays the one place that says what to pay and how |
+| **[lib/uniswap.ts](lib/uniswap.ts)**: Uniswap Trading API client, `EXACT_OUTPUT` with swapper and recipient = the payer, `x-universal-router-version: 2.1.2`, `x-agent-info`. Key server-side only (`UNISWAP_API_KEY`). Refuses any transaction not aimed at the Universal Router | The hosted router finds the best route; the address check means a bad answer is never passed on to an agent |
+| **[lib/uniswap-router.ts](lib/uniswap-router.ts)**: the same swap built from Uniswap's onchain contracts (QuoterV2, then Universal Router `WRAP_ETH`, `V3_SWAP_EXACT_OUT`, `UNWRAP_WETH` through the v3 USDC/WETH 0.3% pool), used when the API cannot route or no key is set. The response says which (`provider`, `fallback_reason`) | On 2026-12-05 every Base Sepolia Trading API quote failed with `UpstreamTimeoutError` while Sepolia and Unichain Sepolia worked with the same key ([FEEDBACK.md](FEEDBACK.md) #1). The feature should not depend on one service being up |
+| **Buyer agent `--pay-with ETH`** ([agent/buy-spot.ts](agent/buy-spot.ts)): sends the swap from the Privy wallet, waits for the receipt, then pays the 402. Checks router, chain and an ETH cap before sending | The whole flow stays hands-off |
+| **`npm run agent:allow-uniswap`** ([agent/allow-uniswap.ts](agent/allow-uniswap.ts)): one more Privy policy rule, `eth_sendTransaction` only to the Universal Router on 84532, at most `PITCH402_AGENT_MAX_SWAP_ETH` (0.01) | The enclave-enforced policy stays the real limit on what the agent can do with its money |
+| `llms.txt`, `skill.md`, `agent.json`, `.env.example` | Agents learn `pay_with` where they learn everything else |
+
+Verified: on a fork of Base Sepolia, a wallet with 0 USDC and 0.01 ETH sent the quoted transaction and
+held exactly 2.000000 USDC after it, having spent 0.000616 ETH with the unspent margin returned
+(162,389 gas). Unsupported tokens and a missing payer are refused with `400`; a funded wallet gets
+`needed: false`.
+
 ## Trust for artists: bad-review complaints, a copy-paste guard, public stats, and the new landing
 
 Decided with the project owner on 2026-12-05, after researching how SubmitHub and Groover accept

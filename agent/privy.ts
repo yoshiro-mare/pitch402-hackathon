@@ -26,6 +26,13 @@ export const BASE_SEPOLIA_CAIP2 = 'eip155:84532'
  */
 export const BASE_SEPOLIA_USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e'
 
+/**
+ * Uniswap Universal Router 2.1.2 on Base Sepolia, the only contract the agent
+ * may send a transaction to (agent/allow-uniswap.ts). Same value as UNISWAP in
+ * config/pitch402.config.ts, repeated for the same reason as the USDC address.
+ */
+export const UNIVERSAL_ROUTER = '0x8702463e73f74d0b6765aBceb314Ef07aCb92650'
+
 export function env(name: string): string {
   const value = process.env[name]
   if (!value || !value.trim()) {

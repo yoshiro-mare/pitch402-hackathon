@@ -346,6 +346,39 @@ export const ESCROW_DEPLOYMENTS = [
   },
 ] as const
 
+/**
+ * Uniswap, used at the edges of the escrow only (docs/UNISWAP.md). Inside
+ * PitchEscrow everything stays USDC: the price snapshot, the fee, refunds.
+ *   - pay with what you hold: a quote can carry a ready Uniswap swap that turns
+ *     the buyer's ETH into the exact USDC the review costs (Trading API, EXACT_OUTPUT);
+ *   - get paid in what you want: escrow v4 swaps the curator's share at decide.
+ *
+ * Addresses verified 2026-12-05 against Base Sepolia (code present) and the
+ * Uniswap deployments pages. Testnet only.
+ */
+export const UNISWAP = {
+  tradingApi: process.env.UNISWAP_API_URL?.trim() || 'https://trade-api.gateway.uniswap.org/v1',
+  /** Universal Router 2.1.2. The Trading API rejects 2.0 and 2.1.1 since 2026-10-21. */
+  universalRouterVersion: '2.1.2',
+  universalRouter: '0x8702463e73f74d0b6765aBceb314Ef07aCb92650',
+  permit2: '0x000000000022D473030F116dDEE9F6B43aC78BA3',
+  /** Default slippage for funding swaps, percent. Testnet pools are thin. */
+  slippagePercent: Number(process.env.UNISWAP_SLIPPAGE_PERCENT ?? 2),
+} as const
+
+/** Native ETH, as the Trading API writes it. */
+export const NATIVE_TOKEN = '0x0000000000000000000000000000000000000000'
+
+/**
+ * Tokens a buyer may hold instead of USDC. Native ETH only for now: it needs no
+ * approval and no Permit2 signature, so the agent sends one transaction and the
+ * agent wallet's spend policy stays a single rule.
+ */
+export const PAY_WITH_TOKENS = {
+  ETH: { symbol: 'ETH', address: NATIVE_TOKEN, decimals: 18 },
+} as const
+export type PayWithSymbol = keyof typeof PAY_WITH_TOKENS
+
 /** Where a review pays out when the playlist has no wallet of its own. */
 export const DEFAULT_CURATOR_WALLET = process.env.PITCH402_CURATOR_WALLET?.trim() || null
 

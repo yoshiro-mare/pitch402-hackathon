@@ -11,6 +11,8 @@ import { normalizeTrackUri, trackIdFrom } from '@/lib/track'
 import { SpotifyError, getTrack, serializeTrack } from '@/lib/spotify'
 import { cycleBlock, cycleEnd } from '@/lib/cycle'
 import { trustSummary } from '@/lib/trust'
+import { PAY_WITH_TOKENS } from '@/config/pitch402.config'
+import { UniswapError, fundingPlan, isPayWith, uniswapConfigured } from '@/lib/uniswap'
 
 export const dynamic = 'force-dynamic'
 
@@ -38,6 +40,25 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     })
   }
   const network = networkFor(resolved.network)
+
+  // Optional: the buyer holds ETH, not USDC. ?pay_with=ETH&payer=0x... adds a
+  // ready Uniswap swap that puts the exact missing USDC in the payer's wallet.
+  const payWithParam = search.get('pay_with')
+  const payerParam = search.get('payer')
+  const payWith = payWithParam === null || payWithParam.toUpperCase() === 'USDC' ? null : payWithParam.toUpperCase()
+  if (payWith !== null) {
+    if (!isPayWith(payWith)) {
+      return error(400, 'pay_with_unsupported', `pay_with must be one of USDC, ${Object.keys(PAY_WITH_TOKENS).join(', ')}`, {
+        got: payWithParam,
+      })
+    }
+    if (!payerParam || !/^0x[0-9a-fA-F]{40}$/.test(payerParam)) {
+      return error(400, 'payer_required', 'pay_with needs payer: the wallet that will swap and then pay the 402.', {
+        got: payerParam,
+        example: '?next=1&pay_with=ETH&payer=0x<your wallet>',
+      })
+    }
+  }
 
   // Every slot costs the same, so the useful quote is the next free one.
   // ?spot=N still works for clients that name a slot.
@@ -137,10 +158,11 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     }
   }
 
-  const [cycleInfo, curatorTrust, fee] = await Promise.all([
+  const [cycleInfo, curatorTrust, fee, funding] = await Promise.all([
     cycleBlock(base, playlist),
     trustSummary(base, playlist.curatorId),
     currentFee(),
+    fundingBlock(payWith, payerParam, price.amountAtomic, network.id),
   ])
 
   return json({
@@ -179,6 +201,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
       // Both chains, priced identically in USDC units. Pick one with
       // ?network=<id> or a "network" field in the buy request body.
       accepts: acceptsList(price, payTo()),
+      // Holding ETH instead of USDC? Uniswap swaps it into the exact USDC first.
+      funding,
     },
     next_action: {
       method: 'POST',
@@ -195,4 +219,32 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     },
     note: 'Quote only. The price charged is snapshotted at payment and a paid review is never repriced. You pay for a review, not a placement.',
   })
+}
+
+/**
+ * The `payment.funding` block. Without pay_with it only says how to ask. With
+ * it, a Uniswap quote. A failed quote never fails the review quote: the price
+ * and the 402 are unchanged, only the swap is missing.
+ */
+async function fundingBlock(payWith: string | null, payer: string | null, amountAtomic: string, networkId: string) {
+  const howTo = {
+    pay_with: ['USDC', ...Object.keys(PAY_WITH_TOKENS)],
+    usage: '?pay_with=ETH&payer=0x<wallet> returns a Uniswap swap transaction that delivers the exact USDC this review costs to that wallet.',
+    provider: 'uniswap_trading_api, falling back to Uniswap v3 onchain (QuoterV2 + Universal Router)',
+  }
+  if (payWith === null || !isPayWith(payWith) || !payer) {
+    return { requested: false, available: networkId === 'base-sepolia', trading_api: uniswapConfigured(), ...howTo }
+  }
+  if (networkId !== 'base-sepolia') {
+    return { requested: true, available: false, reason: 'network_not_supported', message: 'Uniswap funding is offered on base-sepolia only.' }
+  }
+  try {
+    return { requested: true, available: true, ...(await fundingPlan({ payer: payer as `0x${string}`, amountAtomic, payWith })) }
+  } catch (err) {
+    if (!(err instanceof UniswapError)) {
+      console.error('uniswap funding quote failed', err)
+      return { requested: true, available: false, reason: 'uniswap_quote_failed', message: 'Could not read the wallet balance or reach Uniswap.' }
+    }
+    return { requested: true, available: false, reason: 'uniswap_quote_failed', message: err.message, detail: err.detail }
+  }
 }

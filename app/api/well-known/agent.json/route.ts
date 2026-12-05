@@ -82,6 +82,12 @@ export async function GET(req: NextRequest) {
         description: 'Quote a review on the next free slot, with the curator record and the buy URL.',
       },
       {
+        method: 'GET',
+        path: '/api/v1/playlists/{id}/quote?next=1&pay_with=ETH&payer={wallet}',
+        description:
+          'Same quote, plus payment.funding: a Uniswap swap transaction (Trading API, exact output, Universal Router on Base Sepolia) that turns the wallet’s ETH into the exact USDC the review is missing. Send it, then pay the 402.',
+      },
+      {
         method: 'POST',
         path: '/api/v1/playlists/{id}/spots/{n}',
         description:
