@@ -169,14 +169,14 @@ export default function Landing() {
             than the old headline's: at 118px "CURATORS." alone filled a phone.
           */}
           <h1 style={{ margin: '26px 0 0', fontSize: 'clamp(36px,5.4vw,82px)', lineHeight: 0.9, letterSpacing: '-0.05em', fontWeight: 800, textTransform: 'uppercase', maxWidth: '11em' }}>
-            Get your music heard by the right curators.
+            Get your music heard and promote it with transparency.
           </h1>
           <p style={{ margin: '28px 0 0', fontSize: 'clamp(19px,1.9vw,25px)', lineHeight: 1.3, letterSpacing: '-0.02em', fontWeight: 700, color: INK, maxWidth: '26em' }}>
             Pay for a real answer. No answer, your money back.
           </p>
           <p style={{ margin: '16px 0 0', fontSize: 'clamp(15px,1.3vw,17px)', lineHeight: 1.6, color: MUTED_2, maxWidth: '34em' }}>
-            Every curator gets the same flat fee for a yes or a no, so the only way to earn is to listen. Yes puts your track on their
-            Spotify playlist. No comes with at least 20 words on why. Silence refunds USDC to your wallet, not credits.
+            Pitch your music to a curator. A good review puts your track on their Spotify playlist. A reject comes with at least 20
+            words on why. Silence refunds USDC to your wallet, not credits.
           </p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 32 }}>
             <a className="btn-accent" href="#portal">

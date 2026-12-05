@@ -271,7 +271,16 @@ export default function CuratorPage() {
             body={`Accept or decline, the escrow pays your wallet${feePct ? `, less the ${feePct} platform fee` : ', less the platform fee'}. Pass, or no decision in ${REVIEW_WINDOW_HOURS} hours, and the artist gets everything back.`}
           />
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', marginTop: 32 }}>
+        <Panel style={{ marginTop: 32, maxWidth: 900 }}>
+          <Eyebrow color={ACCENT}>Set up in four steps · about two minutes</Eyebrow>
+          <ol style={{ margin: '14px 0 0', paddingLeft: 20, display: 'grid', gap: 8, color: MUTED_2, lineHeight: 1.55, fontSize: 15 }}>
+            <li><b style={{ color: INK }}>Sign in with your wallet.</b> It is where every decision pays.</li>
+            <li><b style={{ color: INK }}>Open a playlist on Pitch402.</b> A name and a short id.</li>
+            <li><b style={{ color: INK }}>Connect Spotify.</b> No API key: you sign in to Spotify and approve Pitch402 to add the tracks you accept to your own playlist. Use one you already run, or let us create one.</li>
+            <li><b style={{ color: INK }}>Set your price, genres and AI policy.</b> Optional: give your own agent a key to work the queue.</li>
+          </ol>
+        </Panel>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap', marginTop: 24 }}>
           <button className="ui-btn ui-btn--accent" style={{ padding: '16px 26px', fontSize: 15 }} disabled={busy !== null} onClick={signIn}>
             {busy === 'signin' ? 'Check your wallet…' : 'Sign in with wallet'}
           </button>
@@ -314,6 +323,8 @@ export default function CuratorPage() {
       )}
       {notice && <Notice tone={notice.tone}>{notice.text}</Notice>}
 
+      <SetupGuide me={me} keys={keys} token={t} busy={busy} run={run} />
+
       <Section
         index="01"
         eyebrow="Your public record"
@@ -351,6 +362,7 @@ export default function CuratorPage() {
         {done.length > 0 && <RecentDecisions done={done} startOpen={open.length === 0} />}
       </Section>
 
+      <div id="playlists" />
       <Section index="03" eyebrow="Playlists" title="Your playlists">
         <div style={{ display: 'grid', gap: 12 }}>
           {me.playlists.map((p) => (
@@ -360,6 +372,7 @@ export default function CuratorPage() {
         </div>
       </Section>
 
+      <div id="keys" />
       <Section index="04" eyebrow="Automation" title="Agent keys">
         <p style={{ color: MUTED_2, margin: '0 0 16px', maxWidth: '40em', lineHeight: 1.6 }}>
           Give your own agent a key to read the queue, accept, decline or pass, and edit your listing. It cannot move your payout wallet or
@@ -859,6 +872,144 @@ function CreatePlaylist({ token, busy, run }: { token: string; busy: string | nu
 }
 
 // --- bits ----------------------------------------------------------------------
+
+/** A Spotify playlist link, URI or bare id, reduced to the id. Null if it is none of those. */
+function spotifyPlaylistId(input: string): string | null {
+  const v = input.trim()
+  if (!v) return null
+  const m = v.match(/playlist[/:]([A-Za-z0-9]{22})/) ?? v.match(/^([A-Za-z0-9]{22})$/)
+  return m ? m[1] : null
+}
+
+/**
+ * The setup checklist at the top of the desk. Each step reads its state from
+ * the API, so it ticks itself off; the one step that needs a click elsewhere
+ * (Spotify) has its button here, because without it no accepted track can be
+ * added and ownership is never proven.
+ */
+function SetupGuide({ me, keys, token, busy, run }: { me: Me; keys: Key[]; token: string; busy: string | null; run: Run }) {
+  const [link, setLink] = useState('')
+  const pls = me.playlists
+  const target = pls.find((p) => !p.spotify.connected) ?? null
+  const hasPlaylist = pls.length > 0
+  const spotifyDone = hasPlaylist && !target
+  const listingDone = hasPlaylist && pls.every((p) => p.genres.length > 0)
+  const keyDone = keys.some((k) => !k.revoked_at)
+  const required = [true, hasPlaylist, spotifyDone, listingDone]
+  const doneCount = required.filter(Boolean).length
+  const attachId = spotifyPlaylistId(link)
+  const linkBad = link.trim() !== '' && !attachId
+
+  const row = (n: string, done: boolean, title: string, body: ReactNode, action?: ReactNode, optional?: boolean) => (
+    <div style={{ display: 'grid', gridTemplateColumns: '28px 1fr', gap: 14, padding: '16px 0', borderTop: `1px solid ${LINE}` }}>
+      <span
+        aria-label={done ? 'done' : 'to do'}
+        style={{ width: 24, height: 24, borderRadius: 24, display: 'flex', alignItems: 'center', justifyContent: 'center', font: `11px ${MONO}`, background: done ? OK : 'transparent', color: done ? BG : optional ? DIM : WARN, border: done ? 'none' : `1px solid ${optional ? LINE_2 : WARN}` }}
+      >
+        {done ? '✓' : n}
+      </span>
+      <div>
+        <div style={{ fontSize: 17, fontWeight: 700, letterSpacing: '-0.02em', color: done ? MUTED_2 : INK }}>
+          {title}
+          {optional && <span style={{ font: `10px ${MONO}`, letterSpacing: '0.12em', textTransform: 'uppercase', color: DIM, marginLeft: 10 }}>optional</span>}
+        </div>
+        <div style={{ color: MUTED, fontSize: 14, lineHeight: 1.55, marginTop: 4 }}>{body}</div>
+        {action && <div style={{ marginTop: 12 }}>{action}</div>}
+      </div>
+    </div>
+  )
+
+  return (
+    <Panel style={{ marginTop: 24, borderColor: doneCount < 4 ? WARN : LINE }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, flexWrap: 'wrap', marginBottom: 6 }}>
+        <Eyebrow color={doneCount < 4 ? WARN : OK}>Setup guide · {doneCount} of 4 done</Eyebrow>
+        {doneCount === 4 && <span style={{ font: `11px ${MONO}`, color: OK }}>Ready: artists can pitch you, and accepted tracks go straight to Spotify.</span>}
+      </div>
+      {row('1', true, 'Sign in with your wallet', <>Signed in as {shortAddr(me.curator.wallet)}. Decisions pay this wallet unless you set another payout wallet.</>)}
+      {row(
+        '2',
+        hasPlaylist,
+        'Open a playlist on Pitch402',
+        hasPlaylist ? <>{pls.map((p) => p.name).join(', ')}.</> : <>Give it a name and a short id. Artists find you by it.</>,
+        hasPlaylist ? undefined : (
+          <a className="ui-btn ui-btn--accent ui-btn--sm" href="#playlists">
+            Open a playlist ↓
+          </a>
+        ),
+      )}
+      {row(
+        '3',
+        spotifyDone,
+        'Connect your Spotify',
+        spotifyDone ? (
+          <>Connected. When you accept a track, Pitch402 adds it to your playlist for you.</>
+        ) : (
+          <>
+            No API key or developer account needed. You sign in to Spotify once and approve Pitch402 to add the tracks <i>you accept</i> to
+            your own playlist; it never touches your other playlists. Connecting also proves you own the playlist, which artists see as
+            &ldquo;owner proven&rdquo;.
+            <br />
+            <span style={{ color: DIM }}>
+              While Pitch402 is on testnet, Spotify lets only approved accounts connect: if Spotify refuses, send us the email of your Spotify
+              account.
+            </span>
+          </>
+        ),
+        hasPlaylist && target ? (
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+            <Field label={`For "${target.name}" · your Spotify playlist link, or leave empty to create one`} style={{ flex: '1 1 340px' }}>
+              <input
+                className="ui-input"
+                style={{ ...inputStyle, borderColor: linkBad ? WARN : undefined }}
+                placeholder="https://open.spotify.com/playlist/…"
+                value={link}
+                onChange={(e) => setLink(e.target.value)}
+              />
+            </Field>
+            <button
+              className="ui-btn ui-btn--accent"
+              disabled={busy !== null || linkBad}
+              onClick={() =>
+                run(`spotify-${target.id}`, async () => {
+                  const path = target.spotify.connect_url.replace(/^https?:\/\/[^/]+/, '')
+                  const url = attachId ? `${path}${path.includes('?') ? '&' : '?'}spotify_playlist_id=${attachId}` : path
+                  const r = await api<{ authorize_url: string }>(token, url)
+                  window.location.href = r.authorize_url
+                })
+              }
+            >
+              {busy === `spotify-${target.id}` ? 'Opening Spotify…' : attachId ? 'Connect this playlist' : 'Connect Spotify'}
+            </button>
+            {linkBad && <span style={{ font: `11px ${MONO}`, color: WARN, width: '100%' }}>That is not a Spotify playlist link.</span>}
+          </div>
+        ) : undefined,
+      )}
+      {row(
+        '4',
+        listingDone,
+        'Set your price, genres and AI policy',
+        <>One flat price per review (default 2 USDC), up to 5 genres, and whether you take AI-made music. Artists filter on these.</>,
+        listingDone ? undefined : (
+          <a className="ui-btn ui-btn--ghost ui-btn--sm" href="#playlists">
+            Edit your listing ↓
+          </a>
+        ),
+      )}
+      {row(
+        '5',
+        keyDone,
+        'Hand the queue to your own agent',
+        <>A Pitch402 agent key lets your agent read the queue and accept, decline or pass. It cannot move your payout wallet.</>,
+        keyDone ? undefined : (
+          <a className="ui-btn ui-btn--ghost ui-btn--sm" href="#keys">
+            Create an agent key ↓
+          </a>
+        ),
+        true,
+      )}
+    </Panel>
+  )
+}
 
 /** What artists and their agents see about this curator before paying. */
 function PublicRecord({ trust, earned }: { trust: Trust; earned: number }) {
