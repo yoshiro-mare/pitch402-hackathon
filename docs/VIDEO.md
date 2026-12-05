@@ -1,6 +1,6 @@
 # Pitch402 demo video: voiceover script (v3, pay for review)
 
-Total ≈ 330 words for about 2:30 (≈ 2.2 words/second, calm and confident).
+Total ≈ 340 words for about 2:30 (≈ 2.2 words/second, calm and confident).
 Each line starts when its timecode appears on screen; the bracketed cue says what the viewer sees.
 `/` = short breath. `//` = a beat of silence. Lines in *italics* are optional.
 
@@ -19,82 +19,91 @@ Everything shown is real and on Base Sepolia testnet. The receipts on screen are
 ---
 
 ### 0:00 – 0:10 · Hook  [an inbox of unanswered pitches, then a red "no reply"]
-An independent artist sends a track to forty playlist curators. // Many never answer. /
-And the ones you can pay are usually selling placements, / which Spotify forbids.
+An independent artist sends a track to forty playlist curators. // Most never answer. /
+And the ones you can pay usually sell placements, / which Spotify forbids.
 
-### 0:10 – 0:18 · Pitch402  [logo, then the landing hero]
-This is Pitch402. // You pay a curator for a review, / not for a placement.
+### 0:10 – 0:18 · Pitch402  [logo, then the landing hero: "Get your music heard and promote it with transparency."]
+This is Pitch402. // Get your music heard, / and promote it with transparency.
 
-### 0:18 – 0:30 · The deal  [landing: "What a review buys", the three outcome cards]
-The curator has seventy-two hours. / Accept, / and the track goes on their own Spotify playlist. /
-Decline, / and they owe you twenty words of real feedback. //
-They're paid the same either way, / so yes is never the easy money. / Silence refunds you in full.
+### 0:18 – 0:32 · Why it's different  [the comparison under the hero: Credits vs USDC, then ~50% vs 90%]
+Other pitch platforms sell feedback / and refund you in credits. /
+Pitch402 sells a reply. // No answer in seventy-two hours, / and the USDC goes back to your wallet. /
+And the curator keeps ninety percent, / where Groover pays about half.
 
-### 0:30 – 0:38 · Why it's built this way  [REVIEWS.md comparison table, three rows highlight]
-SubmitHub and Groover proved artists will pay for honest decisions. /
-We kept that, / and added what their credits can't give you.
+### 0:32 – 0:42 · The deal  [hero paragraph, then the 90 / 10 split figure]
+A yes puts your track on the curator's own Spotify playlist. /
+A no comes with at least twenty words on why. //
+The curator is paid the same either way, / so yes is never the easy money.
 
 ---
 
-### 0:38 – 0:40 · Chapter 01 — The agent pays
+### 0:42 – 0:44 · Chapter 01 — The curator sets up
+*The curator sets up.*
+
+### 0:44 – 0:58  [/curator with a fresh wallet: the setup guide ticking 1, 2, 3, 4; paste a playlist link, "Connect this playlist", the Spotify consent screen]
+A curator signs in with their wallet, / opens a listing, / and connects Spotify. /
+They pick a playlist they already run. // Pitch402 adds only the tracks they accept, / to that one playlist, / and nothing else.
+
+---
+
+### 0:58 – 1:00 · Chapter 02 — The agent pays
 *The agent pays.*
 
-### 0:40 – 0:50  [terminal: `npm run agent:buy`, the quote lines print]
-An artist's agent finds a curator by genre, / AI policy / and track record, / then asks for a quote. //
-Two USDC, / one review.
-
-### 0:50 – 1:00  [the 402, then "Paid for a review", the Basescan payment]
-The server answers with an HTTP 402. / The agent pays it in USDC over x402, / no account, no login. //
-The money lands in an escrow contract on Base.
+### 1:00 – 1:16  [terminal: `npm run agent:buy`, the quote, the 402, "Paid for a review", the Basescan payment]
+An artist's agent picks a curator by genre and track record, / and asks for a quote. / Two USDC. //
+The server answers with an HTTP 402. / The agent pays it over x402, / no account, no login, /
+and the money waits in an escrow contract on Base.
 
 ---
 
-### 1:00 – 1:02 · Chapter 02 — The curator decides
+### 1:16 – 1:18 · Chapter 03 — The curator decides
 *The curator decides.*
 
-### 1:02 – 1:12  [/curator: the review card, "You get 1.8 USDC, either way", the decline form with a live word count]
+### 1:18 – 1:28  [/curator: the review card, "You get 1.8 USDC, either way", the decline form with a live word count]
 The curator sees the song, / the clock, / and exactly what they earn. /
-A no needs twenty words and a fit rating, / or the decision is refused before any money moves.
+A no without twenty real words / is refused before any money moves. / So is feedback copied from an earlier review.
 
-### 1:12 – 1:22  [accept with a note → Spotify playlist, "Blinding Lights" appears]
-They accept. / Pitch402 adds the track to their playlist through their own Spotify login. //
-The artist never touches Spotify.
-
-### 1:22 – 1:30  [Basescan: ReviewDecided event, 1.8 to the curator, 0.2 fee]
-Onchain, / the escrow pays the curator one point eight USDC, / and the platform keeps ten percent.
+### 1:28 – 1:40  [accept with a note → the curator's Spotify playlist, the track appears; then Basescan: 1.8 to the curator, 0.2 fee]
+They accept. / The track lands on their playlist, / through their own Spotify login. //
+Onchain, / the curator gets one point eight USDC, / and the platform keeps ten percent.
 
 ---
 
-### 1:30 – 1:32 · Chapter 03 — Proof
+### 1:40 – 1:42 · Chapter 04 — Proof
 *Proof.*
 
-### 1:32 – 1:44  [receipt card: the feedback, then "How to check it", hash = hash]
-The decision carries a hash of the curator's exact words. / The same hash sits in the payout transaction. /
-Edit one character later, / and anyone can see it.
-
-### 1:44 – 1:54  [terminal: `npm run agent:rate`, "Rated 4/5"; then a stranger's signature refused]
-The paying wallet rates the feedback, / signed, once. / Nobody else can.
-
-### 1:54 – 2:06  [curator profile JSON: accepted, declined, kept, money balances]
-Every rating, / every decision, / and whether accepted tracks are still on the playlist a week later /
-builds the curator's public record. / Every review links to its transactions.
+### 1:42 – 1:58  [receipt card: hash = hash; `npm run agent:rate`, "Rated 4/5"; curator profile JSON]
+The decision's hash sits in the payout transaction, / so the words can't be edited later. /
+The paying wallet rates the feedback, / signed, once. //
+Every decision, / every rating, / every refund / builds the curator's public record.
 
 ---
 
-### 2:06 – 2:08 · Chapter 04 — Honest by design
-*Honest by design.*
+### 1:58 – 2:00 · Chapter 05 — Why agents
+*Why agents.*
 
-### 2:08 – 2:18  [/llms.txt, "What we do not claim"]
-No stream counts. / Spotify doesn't report them, / so we never invent them. /
-No editorial playlists. / No guaranteed streams. / And if the curator stays silent, / anyone can trigger the refund onchain.
+### 2:00 – 2:16  [landing: "Why agents need this", the four cards in turn]
+An agent can already write the pitch. / Until now it couldn't pay a curator. /
+Here there's no account to open, / proof of what it bought, / a refund nobody can block, /
+and a record to choose by. // An agent hiring a person, / not just an API.
 
-### 2:18 – 2:26  [dark closing statement, into the logo]
-Artists pay for a decision. // Curators are paid for their judgment. // Agents can do the whole thing.
+### 2:16 – 2:24 · Honest by design  [/llms.txt, "What we do not claim", into the dark closing statement]
+No invented stream counts. / No editorial playlists. / No guaranteed streams. //
+Artists pay for a decision. / Curators are paid for their judgment.
 
-### 2:26 – 2:30  [logo lockup, pitch402-hackathon.vercel.app]
+### 2:24 – 2:30  [logo lockup, pitch402-hackathon.vercel.app]
 Pitch402. // A fair hearing, / payable by agents.
 
 ---
+
+## Shots to prepare
+
+| Shot | How |
+|---|---|
+| Curator setup guide | Sign in at `/curator` with a **fresh** wallet: the demo curator is already set up and shows "4 of 4 done". Open a playlist, paste the link of a Spotify playlist that account owns, press "Connect this playlist" |
+| Spotify consent screen | The Spotify account must be on the Spotify app's allowlist (developer dashboard → User Management), or Spotify refuses it. If you don't have a second account approved, stop the shot on the consent screen |
+| Comparison | Landing, just under the hero |
+| Why agents | Landing, top of the Agents section |
 
 ## What changed from the v1/v2 video
 
@@ -104,6 +113,8 @@ Pitch402. // A fair hearing, / payable by agents.
 | "Buying a spot places the track" | Only an accept adds the track, and the curator chooses |
 | Paid terms (3 months, 1 year) | Removed. Nobody pays for time on a playlist |
 | "The curator is paid when the track is verified" (v2) | The curator is paid for any valid decision |
+| "Get your music heard by the right curators" | The hero now reads "Get your music heard and promote it with transparency" |
+| No comparison, no curator setup, no "why agents" | Added: credits vs USDC and ~50% vs 90%, the curator connecting their own Spotify, and why agents need this |
 
 The thumbnail keeps its "4 weeks waiting" contrast; the right-hand sign now reads "ANSWER IN 72H"
 instead of "INSTANT SLOT" (`public/pitch-thumbnail-v3.jpg`, used on the landing page). Upload the same
@@ -113,8 +124,11 @@ file as the YouTube thumbnail so the two match.
 
 - "seventy-two hours", "twenty words", "two USDC", "one point eight", "ten percent": all match config and
   the live transactions.
-- "SubmitHub and Groover proved artists will pay for honest decisions": both pay curators per answer.
-  Do not quote their user numbers on camera; they are press figures, not audited.
+- "Groover pays about half": Groover's own help page, €1 of a €2 pitch. Never say "other platforms pay 50%":
+  SubmitHub does not publish its split. Do not quote either platform's user numbers.
+- "Refund you in credits": both SubmitHub and Groover refund credits when nobody answers (their help pages).
+- "Pitch402 adds only the tracks they accept": the Spotify permission is playlist-modify only, and the code
+  writes only to the playlist the curator connected, only on accept. Do not say Spotify itself limits it to one playlist.
 - Say "onchain", one word. Say "testnet" if asked; never "mainnet".
 - Never say "streams", "plays" or "editorial" except to say we do not claim them.
 
