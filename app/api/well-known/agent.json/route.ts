@@ -4,7 +4,6 @@ import {
   SPOTS_PER_CYCLE,
   USDC_DECIMALS,
   ESCROW_ADDRESS,
-  PLATFORM_FEE_BPS,
   REVIEW_WINDOW_HOURS,
   CYCLE_DAYS,
   TERM_CYCLES,
@@ -13,6 +12,7 @@ import {
 import { baseUrl, json } from '@/lib/http'
 import { publicTerms, storageBackend } from '@/lib/store'
 import { networkSummaries } from '@/lib/networks'
+import { currentFee } from '@/lib/fees'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,6 +20,8 @@ export const dynamic = 'force-dynamic'
 export async function GET(req: NextRequest) {
   const base = baseUrl(req)
   const { tiers, termMultipliers } = publicTerms()
+  // Read from the escrow contract (feeBps), not configuration.
+  const fee = await currentFee()
 
   return json({
     name: 'Pitch402',
@@ -148,7 +150,8 @@ export async function GET(req: NextRequest) {
       scheme: 'Bearer',
       sign_in: 'EIP-4361 Sign-In with Ethereum, chain 84532',
       token_kinds: ['session (7 days)', 'agent key (until revoked)'],
-      platform_fee_bps: PLATFORM_FEE_BPS,
+      platform_fee_bps: fee.bps,
+      platform_fee_source: fee.source,
     },
     getting_started: {
       method: 'GET',

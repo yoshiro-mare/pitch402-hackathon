@@ -35,6 +35,20 @@ Source and tests are in [contracts/](../contracts). Redeploy with
 `DEPLOYER_PRIVATE_KEY`, `ESCROW_OWNER` and `ESCROW_OPERATOR` set in the environment, plus optional
 `ESCROW_FEE_BPS` (default 1000) and `ESCROW_FEE_RECIPIENT` (default the owner).
 
+### Where the API's fee comes from
+
+The split the API shows (`escrow.payout_on_accept`) is read from this contract, not from configuration
+(`lib/fees.ts`):
+
+| `fee_source` | Meaning |
+|---|---|
+| `review` | The review is open or closed onchain; the rate is `getReview(review_id).feeBps`, fixed when it opened. A review from the retired v1 contract shows that contract's rate (0), found from its open transaction. |
+| `contract` | The review has not opened yet; the rate is the contract's current `feeBps()`, which it will get when it opens. `/.well-known/agent.json` and `/llms.txt` show this too. |
+| `config` | The chain could not be read; `PITCH402_PLATFORM_FEE_BPS` is shown instead. |
+
+So an owner `setFee` call shows up in the API within a minute, with no redeploy, and never changes what
+an open review pays.
+
 ## Flow
 
 ```

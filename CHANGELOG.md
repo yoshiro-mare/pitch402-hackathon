@@ -2,6 +2,17 @@
 
 Written for: judges and reviewers of the Pitch402 submission.
 
+## The fee shown by the API is read from the contract
+
+| Change | Why |
+|---|---|
+| **Each submission's `escrow.payout_on_accept` uses the fee fixed onchain for that review**, `getReview(review_id).feeBps`, read with one multicall for a whole queue and cached (it never changes). | The API used `PITCH402_PLATFORM_FEE_BPS` from the server's environment. If the owner changed the fee onchain, every split the API showed would be wrong until someone edited the env. It was also wrong for old reviews: v1 reviews were shown a 10% fee they never paid. |
+| **Reviews from the retired v1 contract** get that contract's rate (0), found by reading which contract their open transaction called. | `getReview` on the current contract knows nothing about them. |
+| **Reviews not yet opened, `agent.json` and `llms.txt` show the contract's current `feeBps()`**, cached for a minute. | That is the rate they will get when they open. |
+| **New field `fee_source`**: `review`, `contract`, or `config`. Env is now only a fallback when the chain cannot be read, and is labeled as such. | An agent can tell an onchain fact from a configured guess. |
+
+Checked against Base Sepolia with the production data: the two v1 reviews show 0 bps (1 USDC to the curator), the v2 reviews 1000 bps (0.9 / 0.1), all `fee_source: review`; `agent.json` shows 1000 from `contract`.
+
 ## The curator test cleans up after itself
 
 | Change | Why |

@@ -26,6 +26,7 @@ import {
 import { cycleEnd, priorityEntry, priorityFor, type Priority } from '@/lib/cycle'
 import { normalizeTrackUri, trackIdFrom } from '@/lib/track'
 import { curatorWalletFor, reviewDeadline, serializeSubmission } from '@/lib/review'
+import { feeFor } from '@/lib/fees'
 import { escrowEnabled } from '@/lib/escrow'
 import { acceptsList, resolveNetwork } from '@/lib/networks'
 import { SpotifyError, getTrack, serializeTrack, spotifyConfigured, type SpotifyTrack } from '@/lib/spotify'
@@ -353,7 +354,7 @@ async function settle(base: string, playlist: Playlist, purchase: Purchase, paye
   // handler returns.
   return json(
     {
-      ...serializeSubmission(base, receipt, playlist, purchase.track),
+      ...serializeSubmission(base, receipt, playlist, purchase.track, await feeFor(receipt)),
       next_free_spot: nextFreeSpot(playlist),
       note: 'Escrow opens as soon as the payment settles, within this request. GET submission_url for the onchain transactions.',
     },

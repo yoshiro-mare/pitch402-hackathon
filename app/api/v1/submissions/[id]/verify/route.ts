@@ -2,6 +2,7 @@ import { type NextRequest } from 'next/server'
 import { baseUrl, error, json } from '@/lib/http'
 
 import { ReviewError, verifySubmission, loadSubmission, serializeSubmission } from '@/lib/review'
+import { feeFor } from '@/lib/fees'
 
 export const dynamic = 'force-dynamic'
 
@@ -18,7 +19,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const { receipt, playlist } = loaded
   try {
     const result = await verifySubmission(playlist, receipt)
-    return json({ ...result, ...serializeSubmission(baseUrl(req), receipt, playlist) })
+    return json({ ...result, ...serializeSubmission(baseUrl(req), receipt, playlist, null, await feeFor(receipt)) })
   } catch (err) {
     if (err instanceof ReviewError) return error(err.status, err.code, err.message, err.extra)
     throw err

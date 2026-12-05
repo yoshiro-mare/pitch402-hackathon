@@ -232,10 +232,10 @@ export const PAY_TO = process.env.PITCH402_PAY_TO ?? null
 export const ESCROW_ADDRESS = process.env.PITCH402_ESCROW_ADDRESS?.trim() || null
 
 /**
- * Pitch402's share of an accepted review, in basis points (1000 = 10%). The
- * PitchEscrow contract holds the real rate and fixes it on each review when the
- * review opens; this mirrors the deployed value so the API can show the split
- * without a chain read. Refunds never pay a fee.
+ * Fallback only. The API reads the fee from the PitchEscrow contract
+ * (lib/fees.ts): feeBps() for new reviews, getReview(id).feeBps for opened
+ * ones. This value (basis points, 1000 = 10%) is used, and labeled
+ * fee_source "config", only when the chain cannot be read. Refunds never pay a fee.
  */
 export const PLATFORM_FEE_BPS = Number(process.env.PITCH402_PLATFORM_FEE_BPS ?? 1000)
 

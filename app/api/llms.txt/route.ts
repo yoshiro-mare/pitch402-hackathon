@@ -10,12 +10,14 @@ import {
   networkList,
 } from '@/config/pitch402.config'
 import { baseUrl } from '@/lib/http'
+import { currentFee, feePercent } from '@/lib/fees'
 
 export const dynamic = 'force-dynamic'
 
 // Served at /llms.txt via a rewrite in next.config.mjs.
 export async function GET(req: NextRequest) {
   const base = baseUrl(req)
+  const fee = await currentFee()
   const tiers = TIERS.map((t) =>
     t.from === t.to ? `- spot ${t.from}: ${t.price} USDC` : `- spots ${t.from}-${t.to}: ${t.price} USDC`,
   ).join('\n')
@@ -122,8 +124,8 @@ curator mints for their own agent. Dashboard: ${base}/curator
 - POST ${base}/api/v1/curator/keys               (mint an agent key; session only)
 - GET ${base}/api/v1/curator/spotify/connect?playlist={id}   (once per playlist)
 
-An accepted review pays the curator the amount less a 10% platform fee, fixed
-onchain when the review opens. Rejections and expiries refund the artist in full.
+An accepted review pays the curator the amount less a ${feePercent(fee)} platform fee${fee.source === 'config' ? '' : ' (read from the escrow contract)'},
+fixed onchain when the review opens: getReview(review_id).feeBps. Rejections and expiries refund the artist in full.
 
 ## Agent skill
 

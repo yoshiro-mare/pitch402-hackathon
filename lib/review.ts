@@ -13,12 +13,10 @@
  * 2. The artist's refund never depends on this file. After the deadline anyone
  *    can call refund() on the contract. The server does it too, so nobody has to.
  */
-import { formatUnits, type Address } from 'viem'
+import { type Address } from 'viem'
 import {
   DEFAULT_CURATOR_WALLET,
   ESCROW_ADDRESS,
-  PLATFORM_FEE_BPS,
-  USDC_DECIMALS,
   REVIEW_WINDOW_HOURS,
   REVIEW_WINDOW_OVERRIDE_MINUTES,
   networkFor,
@@ -35,6 +33,7 @@ import {
   releaseReview,
 } from '@/lib/escrow'
 import { checkTerm, serializeTerm, termCycles } from '@/lib/cycle'
+import { payoutSplit, type Fee } from '@/lib/fees'
 import { placeTrack, serializePlacement, unplaceTrack } from '@/lib/placement'
 import { SpotifyError, getConnection, playlistHasTrack, serializeTrack, type SpotifyTrack } from '@/lib/spotify'
 import {
@@ -337,7 +336,11 @@ const STATUS_NOTE: Record<Receipt['status'], string> = {
   legacy: 'Sold under v1 (paid placement, before escrow).',
 }
 
-export function serializeSubmission(base: string, receipt: Receipt, playlist: Playlist, track: SpotifyTrack | null = null) {
+/**
+ * The public view of a submission. `fee` comes from lib/fees (feeFor or
+ * feesFor): the rate read from the escrow contract, not configuration.
+ */
+export function serializeSubmission(base: string, receipt: Receipt, playlist: Playlist, track: SpotifyTrack | null, fee: Fee) {
   const open = receipt.status === 'pending_review' || receipt.status === 'accepted'
   const network = networkFor(receipt.network)
   return {
@@ -378,7 +381,7 @@ export function serializeSubmission(base: string, receipt: Receipt, playlist: Pl
       review_id: escrowId(receipt.id),
       curator_wallet: receipt.curatorWallet,
       refund_to: receipt.payer,
-      payout_on_accept: payoutSplit(receipt.amountAtomic),
+      payout_on_accept: payoutSplit(receipt.amountAtomic, fee),
       open_tx: receipt.escrowOpenTx,
       open_tx_url: receipt.escrowOpenTx?.startsWith('0x') ? explorerTx(receipt.escrowOpenTx) : null,
       close_tx: receipt.escrowCloseTx,
@@ -398,18 +401,3 @@ export function serializeSubmission(base: string, receipt: Receipt, playlist: Pl
   }
 }
 
-/**
- * What an accepted review pays out: the curator's share and Pitch402's fee.
- * Same round-down math as PitchEscrow.release. A refund returns the full amount.
- */
-export function payoutSplit(amountAtomic: string) {
-  const amount = BigInt(amountAtomic)
-  const fee = (amount * BigInt(PLATFORM_FEE_BPS)) / BigInt(10_000)
-  const usdc = (v: bigint) => formatUnits(v, USDC_DECIMALS)
-  return {
-    fee_bps: PLATFORM_FEE_BPS,
-    curator: usdc(amount - fee),
-    platform_fee: usdc(fee),
-    note: 'Taken only when the track is verified and the escrow releases. Rejections and expiries refund the artist in full.',
-  }
-}

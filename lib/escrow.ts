@@ -98,7 +98,11 @@ export function escrowId(submissionId: string): Hex {
   return keccak256(toHex(submissionId))
 }
 
-type EscrowGlobals = { queue?: Promise<unknown>; account?: ReturnType<typeof privateKeyToAccount> }
+type EscrowGlobals = {
+  queue?: Promise<unknown>
+  account?: ReturnType<typeof privateKeyToAccount>
+  reader?: ReturnType<typeof makeReader>
+}
 const globalForEscrow = globalThis as unknown as { __pitch402Escrow?: EscrowGlobals }
 const shared = (globalForEscrow.__pitch402Escrow ??= {})
 
@@ -118,6 +122,15 @@ export function operatorWalletClient() {
   return createWalletClient({ chain: baseSepolia, transport: http(rpcUrl()), account: operatorAccount() }).extend(
     publicActions,
   )
+}
+
+function makeReader() {
+  return createPublicClient({ chain: baseSepolia, transport: http(rpcUrl()) })
+}
+
+/** A read-only client for chain reads that need no operator key (fees, review lookups). */
+export function readClient() {
+  return (shared.reader ??= makeReader())
 }
 
 export function operatorConfigured(): boolean {
