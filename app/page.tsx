@@ -16,7 +16,7 @@ export default function Home() {
         One palette throughout. The rule is the only seam: above it you are
         being sold to, below it you are holding the API.
       */}
-      <section id="console" style={{ borderTop: `1px solid ${LINE}` }}>
+      <section id="portal" style={{ borderTop: `1px solid ${LINE}` }}>
         <Demo />
       </section>
     </>

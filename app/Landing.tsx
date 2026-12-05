@@ -106,7 +106,7 @@ export default function Landing() {
           <a className="lnk" href="#reviews">Reviews</a>
           <a className="lnk" href="#agents">Agents</a>
           <a className="lnk" href="/curator">Curator sign-in</a>
-          <a className="btn-light" href="#console">Open the endpoint</a>
+          <a className="btn-light" href="#portal">Open the Pitch portal</a>
         </nav>
       </header>
 
@@ -143,7 +143,7 @@ export default function Landing() {
             playlist, or declines with real feedback. They are paid either way. Silence refunds the artist.
           </p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 36 }}>
-            <a className="btn-accent" href="#console">
+            <a className="btn-accent" href="#portal">
               Pitch a track{inv.reviewPrice ? ` — ${inv.reviewPrice} USDC per review` : ''}
             </a>
             <a className="btn-ghost" href="#rails">
@@ -338,8 +338,8 @@ export default function Landing() {
             Once that rail exists, labels, managers, and scouts can run the same motion while they sleep and anyone can build the next layer on top of it.
           </p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 36 }}>
-            <a className="btn-light" href="#console" style={{ padding: '16px 26px', fontSize: 15, fontWeight: 700, letterSpacing: '-0.015em' }}>
-              Open the endpoint
+            <a className="btn-light" href="#portal" style={{ padding: '16px 26px', fontSize: 15, fontWeight: 700, letterSpacing: '-0.015em' }}>
+              Open the Pitch portal
             </a>
             <a className="btn-ghost" href={SOURCE} target="_blank" rel="noopener noreferrer" style={{ borderColor: DIM }}>
               Read the source

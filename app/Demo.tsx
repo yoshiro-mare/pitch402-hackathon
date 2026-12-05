@@ -354,7 +354,7 @@ export default function Demo() {
       <style>{CSS}</style>
 
       <header style={{ marginBottom: 24 }}>
-        <Eyebrow dash>Live console · real USDC on Base Sepolia</Eyebrow>
+        <Eyebrow dash>Pitch portal · real USDC on Base Sepolia</Eyebrow>
         <h2 style={{ margin: '16px 0 0', fontSize: 'clamp(28px,4vw,54px)', lineHeight: 1, letterSpacing: '-0.045em', fontWeight: 800, textTransform: 'uppercase' }}>
           Pay for a review
         </h2>
