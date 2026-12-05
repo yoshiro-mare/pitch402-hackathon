@@ -1,5 +1,6 @@
 import { type NextRequest } from 'next/server'
 import {
+  COMPLAINTS,
   CYCLE_DAYS,
   DEFAULT_REVIEW_PRICE,
   FEEDBACK_RULES,
@@ -73,6 +74,19 @@ fixed onchain when the review opens. Refunds carry no fee.
   and how many accepted tracks were still on the playlist ${KEPT_AFTER_DAYS} days later.
   Full record, every review linked to its escrow transactions:
   GET ${base}/api/v1/curators/{id}
+- curator_trust.complaints: complaints filed by paying wallets and how many
+  Pitch402 upheld. A curator with ${COMPLAINTS.suspendAt} upheld in ${COMPLAINTS.suspendWindowDays} days is suspended
+  (playlist "suspended": true; buys answer 403 curator_suspended, nothing charged).
+
+## Bad reviews
+
+- Feedback that nearly repeats the curator's earlier feedback is refused
+  before the curator is paid (400 duplicate_feedback).
+- Within ${COMPLAINTS.windowDays} days of a decision, the paying wallet can report the review as
+  copy_paste, did_not_listen, off_topic or abusive: sign decision.complain.message
+  (with <reason> filled in) and POST it. Disagreeing with a "no" is not a valid
+  complaint. Pitch402 rules; an upheld complaint is refunded in full from
+  Pitch402's fee revenue, onchain, and counts against the curator.
 
 ## AI-made music
 
@@ -107,6 +121,8 @@ Default network is base-sepolia. USDC has 6 decimals.
 - POST ${base}/api/v1/playlists/{id}/spots/{n}      (x402 gated; n = slot from the quote)
 - GET ${base}/api/v1/submissions/{id}
 - POST ${base}/api/v1/submissions/{id}/rate         (paying wallet: rate the feedback 1-5, signed)
+- POST ${base}/api/v1/submissions/{id}/complain     (paying wallet: report a bad review, signed, within ${COMPLAINTS.windowDays} days)
+- GET ${base}/api/v1/stats                          (platform totals: reviews decided, USDC paid and refunded, response time)
 - POST ${base}/api/v1/submissions/{id}/verify       (anyone: is the accepted track on the playlist now?)
 - POST ${base}/api/v1/playlists/{id}/waitlist       (free; only when the cycle is full)
 - GET ${base}/api/v1/playlists/{id}/waitlist?wallet=0x...

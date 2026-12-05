@@ -10,6 +10,9 @@
  *   kept         of the tracks they accepted, how many were still on the
  *                playlist a week later (v3)
  *   money        USDC paid in, paid to the curator, and refunded to artists
+ *   complaints   signed reports from paying wallets that a review was not
+ *                done properly, and how the operator ruled. Enough upheld
+ *                ones in COMPLAINTS.suspendWindowDays suspend selling.
  *
  * Honesty rules:
  * - Raw counts are always served. Rates appear only once the sample is big
@@ -21,6 +24,7 @@
  */
 import { formatUnits } from 'viem'
 import {
+  COMPLAINTS,
   ESCROW_DEPLOYMENTS,
   KEPT_AFTER_DAYS,
   NETWORKS,
@@ -60,8 +64,40 @@ const usdc = (v: bigint) => formatUnits(v, USDC_DECIMALS)
 
 export type TrustStats = ReturnType<typeof computeTrust>
 
+/** Complaints on these submissions, and whether they add up to a suspension. Pure. */
+export function complaintStats(all: Receipt[], now = Date.now()) {
+  const since = now - COMPLAINTS.suspendWindowDays * 86_400_000
+  let filed = 0
+  let upheld = 0
+  let open = 0
+  let dismissed = 0
+  let recent = 0
+  for (const r of all) {
+    const c = r.complaint
+    if (!c) continue
+    filed += 1
+    if (c.status === 'open') open += 1
+    else if (c.status === 'dismissed') dismissed += 1
+    else {
+      upheld += 1
+      if (c.resolvedAt && Date.parse(c.resolvedAt) >= since) recent += 1
+    }
+  }
+  return {
+    filed,
+    upheld,
+    dismissed,
+    open,
+    upheld_last_90_days: recent,
+    suspended: recent >= COMPLAINTS.suspendAt,
+    suspend_at: COMPLAINTS.suspendAt,
+    window_days: COMPLAINTS.suspendWindowDays,
+    note: `Paying wallets can report a review as copy-pasted, not listened to, incoherent or abusive, within ${COMPLAINTS.windowDays} days. Pitch402 rules on each; upheld ones are refunded by Pitch402. ${COMPLAINTS.suspendAt} upheld in ${COMPLAINTS.suspendWindowDays} days pause selling.`,
+  }
+}
+
 /** The record, from a curator's submissions. Pure, so it is easy to test. */
-export function computeTrust(all: Receipt[]) {
+export function computeTrust(all: Receipt[], now = Date.now()) {
   const rows = all.filter(counted)
   let accepted = 0
   let rejected = 0
@@ -152,6 +188,7 @@ export function computeTrust(all: Receipt[]) {
       refunds: rows.filter((r) => REFUNDED.has(r.status)).length,
       note: 'paid_to_curator is gross, before the platform fee: every v3 decision, accept or decline, plus v2 verified placements. refunded went back in full to the paying wallets.',
     },
+    complaints: complaintStats(rows, now),
     min_decided_for_rates: TRUST_MIN_DECIDED,
   }
 }
@@ -192,9 +229,21 @@ export async function trustSummary(base: string, curatorId: string | null) {
     average_feedback_usefulness: stats.feedback.average_usefulness,
     kept_share: stats.kept.kept_share,
     refunded_usdc: stats.money.refunded,
+    complaints: stats.complaints,
+    suspended: stats.complaints.suspended,
     note: labelNote(stats),
     profile_url: `${base}/api/v1/curators/${curatorId}`,
   }
+}
+
+/**
+ * Is this curator's selling paused by upheld complaints? Unclaimed playlists
+ * have no record, so they are never suspended.
+ */
+export async function curatorSuspended(curatorId: string | null): Promise<boolean> {
+  if (!curatorId) return false
+  const { submissions } = await load(curatorId)
+  return complaintStats(submissions).suspended
 }
 
 /** The full public profile: stats, recent verifiable history, and how to check it onchain. */

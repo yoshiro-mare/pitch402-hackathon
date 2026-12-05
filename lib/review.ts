@@ -17,9 +17,12 @@
  * 3. The artist's refund never depends on this file. After the deadline anyone
  *    can call refund() on the contract. The server does it too, so nobody has to.
  */
-import { type Address, type Hex } from 'viem'
+import { erc20Abi, parseEventLogs, type Address, type Hex } from 'viem'
 import {
+  COMPLAINTS,
   DEFAULT_CURATOR_WALLET,
+  DUPLICATE_FEEDBACK,
+  NETWORKS,
   ESCROW_ADDRESS,
   REVIEW_WINDOW_HOURS,
   REVIEW_WINDOW_OVERRIDE_MINUTES,
@@ -38,14 +41,27 @@ import {
   refundReview,
 } from '@/lib/escrow'
 import { checkTerm, serializeTerm } from '@/lib/cycle'
-import { feedbackHash, feedbackPreimage, parseDecision, ratingMessage, type DecisionInput } from '@/lib/feedback'
+import {
+  COMPLAINT_REASONS,
+  complaintMessage,
+  complaintReasonLabel,
+  feedbackHash,
+  feedbackPreimage,
+  findNearDuplicate,
+  isComplaintReason,
+  parseDecision,
+  ratingMessage,
+  type DecisionInput,
+} from '@/lib/feedback'
 import { payoutSplit, type Fee } from '@/lib/fees'
 import { placeTrack, serializePlacement } from '@/lib/placement'
 import { SpotifyError, serializeTrack, type SpotifyTrack } from '@/lib/spotify'
 import {
   getPlaylist,
   getReceipt,
+  listSubmissions,
   listUnfinished,
+  playlistIdsForCurator,
   updateSubmission,
   type Playlist,
   type Receipt,
@@ -164,6 +180,31 @@ async function requireBeforeDeadline(playlist: Playlist, receipt: Receipt): Prom
 }
 
 /**
+ * Refuse feedback that nearly repeats feedback this curator already gave, on
+ * any of their playlists. Checked before any money moves: the artist paid for
+ * a review of their track, not a template. Short notes are never compared.
+ */
+async function requireOriginal(playlist: Playlist, receipt: Receipt, d: DecisionInput) {
+  const ids = playlist.curatorId ? await playlistIdsForCurator(playlist.curatorId) : [playlist.id]
+  const earlier = (await listSubmissions(ids))
+    .filter((r) => r.id !== receipt.id && r.feedback)
+    .map((r) => ({ id: r.id, text: r.feedback!.text }))
+  const dup = findNearDuplicate(d.text, earlier)
+  if (dup) {
+    throw new ReviewError(
+      400,
+      'duplicate_feedback',
+      'This feedback is nearly identical to feedback you already gave. Write it for this track. Nothing was paid or recorded.',
+      {
+        similar_to: dup.id,
+        similarity: Math.round(dup.similarity * 100) / 100,
+        threshold: DUPLICATE_FEEDBACK.threshold,
+      },
+    )
+  }
+}
+
+/**
  * Record a valid decision and pay the curator for it, accept or decline.
  * Onchain first: if the payment does not go through, nothing changes here and
  * the curator can retry. On accept, the track is then added to the playlist.
@@ -172,6 +213,7 @@ async function decide(playlist: Playlist, receipt: Receipt, d: DecisionInput) {
   requireStatus(receipt, ['pending_review'])
   await requireBeforeDeadline(playlist, receipt)
   requireOpenEscrow(receipt)
+  await requireOriginal(playlist, receipt, d)
 
   const hash = feedbackHash(receipt.id, d)
   let tx: string | null = null
@@ -309,6 +351,152 @@ export async function rateFeedback(receipt: Receipt, usefulness: unknown, signat
   return { rated: true, usefulness }
 }
 
+// --- complaints ------------------------------------------------------------------
+
+/** When the payer can no longer complain about this review, or null if it is not decided. */
+export function complaintWindowEnds(receipt: Receipt): string | null {
+  if (receipt.status !== 'accepted' && receipt.status !== 'declined') return null
+  if (!receipt.decidedAt) return null
+  return new Date(Date.parse(receipt.decidedAt) + COMPLAINTS.windowDays * 86_400_000).toISOString()
+}
+
+async function signedByPayer(receipt: Receipt, message: string, signature: unknown): Promise<boolean> {
+  if (typeof signature !== 'string' || !/^0x[0-9a-fA-F]+$/.test(signature)) return false
+  try {
+    return await readClient().verifyMessage({ address: receipt.payer as Address, message, signature: signature as Hex })
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The paying wallet reports a review that was not done properly: copy-pasted,
+ * not listened to, incoherent, or abusive. Signed, once, within
+ * COMPLAINTS.windowDays of the decision. Disagreeing with a "no" is not a
+ * reason: the artist paid for an honest answer, not a yes.
+ */
+export async function fileComplaint(receipt: Receipt, reason: unknown, details: unknown, signature: unknown) {
+  requireStatus(receipt, ['accepted', 'declined'])
+  if (receipt.complaint) {
+    throw new ReviewError(409, 'already_complained', 'A complaint was already filed for this review.', {
+      complaint_status: receipt.complaint.status,
+    })
+  }
+  const ends = complaintWindowEnds(receipt)
+  if (!ends || Date.now() > Date.parse(ends)) {
+    throw new ReviewError(409, 'complaint_window_closed', `Complaints can be filed up to ${COMPLAINTS.windowDays} days after the decision.`, {
+      window_ended_at: ends,
+    })
+  }
+  if (!isComplaintReason(reason)) {
+    throw new ReviewError(400, 'invalid_reason', 'reason must be one of the listed ids. Disagreeing with the decision is not a valid complaint.', {
+      reasons: COMPLAINT_REASONS,
+    })
+  }
+  let cleanDetails: string | null = null
+  if (details !== undefined && details !== null) {
+    if (typeof details !== 'string' || details.length > COMPLAINTS.detailsMaxChars) {
+      throw new ReviewError(400, 'invalid_details', `details must be text of at most ${COMPLAINTS.detailsMaxChars} characters`)
+    }
+    cleanDetails = details.trim() || null
+  }
+  if (!receipt.payer) {
+    throw new ReviewError(409, 'payer_unknown', 'The paying wallet is not recorded, so a complaint cannot be checked.')
+  }
+  const message = complaintMessage(receipt.id, reason)
+  if (typeof signature !== 'string' || !/^0x[0-9a-fA-F]+$/.test(signature)) {
+    throw new ReviewError(400, 'invalid_signature', 'signature must be a 0x hex signature of the complaint message', {
+      sign_this: message,
+    })
+  }
+  if (!(await signedByPayer(receipt, message, signature))) {
+    throw new ReviewError(403, 'not_the_payer', 'The signature is not from the wallet that paid for this review.', {
+      payer: receipt.payer,
+      sign_this: message,
+    })
+  }
+  await update(receipt, {
+    complaint: {
+      reason,
+      details: cleanDetails,
+      filedAt: new Date().toISOString(),
+      signature,
+      status: 'open',
+      resolvedAt: null,
+      resolutionNote: null,
+      refundTx: null,
+    },
+  })
+  return { complained: true, reason }
+}
+
+/**
+ * Check that `tx` moved at least the review's price in USDC to the paying
+ * wallet on Base Sepolia. An upheld complaint is only recorded with a refund
+ * anyone can see onchain.
+ */
+async function verifyRefund(receipt: Receipt, tx: string): Promise<void> {
+  const usdc = NETWORKS['base-sepolia'].asset.address
+  if (!usdc || !receipt.payer) throw new ReviewError(409, 'refund_unverifiable', 'No USDC address or payer to check the refund against.')
+  let logs
+  try {
+    const r = await readClient().getTransactionReceipt({ hash: tx as Hex })
+    if (r.status !== 'success') throw new ReviewError(400, 'refund_not_verified', 'The refund transaction reverted.')
+    logs = parseEventLogs({ abi: erc20Abi, eventName: 'Transfer', logs: r.logs })
+  } catch (err) {
+    if (err instanceof ReviewError) throw err
+    throw new ReviewError(400, 'refund_not_verified', 'Could not find that transaction on Base Sepolia.', { detail: describe(err) })
+  }
+  const paid = logs
+    .filter((l) => l.address.toLowerCase() === usdc.toLowerCase() && l.args.to.toLowerCase() === receipt.payer!.toLowerCase())
+    .reduce((sum, l) => sum + l.args.value, BigInt(0))
+  if (paid < BigInt(receipt.amountAtomic)) {
+    throw new ReviewError(400, 'refund_not_verified', `The transaction must send at least ${receipt.amount} USDC to the paying wallet.`, {
+      payer: receipt.payer,
+      found_atomic: paid.toString(),
+      needed_atomic: receipt.amountAtomic,
+    })
+  }
+}
+
+/**
+ * The operator rules on a complaint. Upheld means the review was not a real
+ * review: Pitch402 refunds the artist from its own fee revenue first, then
+ * records the ruling with that transaction. The curator keeps the escrow
+ * payout (it already happened), but the upheld complaint is on their record
+ * and enough of them suspend their playlists.
+ */
+export async function resolveComplaint(receipt: Receipt, upheld: unknown, note: unknown, refundTx: unknown) {
+  const c = receipt.complaint
+  if (!c) throw new ReviewError(404, 'no_complaint', 'No complaint was filed for this review.')
+  if (c.status !== 'open') throw new ReviewError(409, 'already_resolved', `This complaint was already ${c.status}.`)
+  if (typeof upheld !== 'boolean') throw new ReviewError(400, 'invalid_ruling', 'upheld must be true or false')
+  if (typeof note !== 'string' || note.trim().length < 10) {
+    throw new ReviewError(400, 'invalid_note', 'note must explain the ruling to the artist and the curator (at least 10 characters)')
+  }
+  let tx: string | null = null
+  if (upheld) {
+    if (typeof refundTx !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(refundTx)) {
+      throw new ReviewError(400, 'refund_required', 'Upholding needs refund_tx: the transaction that returned the price to the paying wallet.', {
+        refund_to: receipt.payer,
+        amount: receipt.amount,
+      })
+    }
+    await verifyRefund(receipt, refundTx)
+    tx = refundTx
+  }
+  await update(receipt, {
+    complaint: {
+      ...c,
+      status: upheld ? 'upheld' : 'dismissed',
+      resolvedAt: new Date().toISOString(),
+      resolutionNote: note.trim(),
+      refundTx: tx,
+    },
+  })
+  return { resolved: true, upheld }
+}
+
 /**
  * Refund a review whose deadline passed with no decision. Someone else may
  * already have called refund() onchain, so the contract's own state decides.
@@ -391,6 +579,39 @@ const STATUS_NOTE: Record<Receipt['status'], string> = {
   legacy: 'Sold under v1 (paid placement, before escrow).',
 }
 
+function serializeComplaint(receipt: Receipt) {
+  const c = receipt.complaint
+  if (!c) return null
+  return {
+    reason: c.reason,
+    reason_label: complaintReasonLabel(c.reason),
+    details: c.details,
+    filed_at: c.filedAt,
+    status: c.status,
+    resolved_at: c.resolvedAt,
+    resolution_note: c.resolutionNote,
+    refund_tx: c.refundTx,
+    refund_tx_url: c.refundTx ? explorerTx(c.refundTx) : null,
+  }
+}
+
+function complainAction(receipt: Receipt, base: string) {
+  if (receipt.complaint) return null
+  const ends = complaintWindowEnds(receipt)
+  if (!ends || Date.now() > Date.parse(ends)) return null
+  return {
+    method: 'POST',
+    url: `${base}/api/v1/submissions/${receipt.id}/complain`,
+    who: 'the paying wallet',
+    body: { reason: 'one of reasons[].id', details: `optional, at most ${COMPLAINTS.detailsMaxChars} characters`, signature: 'personal_sign of message, from the wallet that paid' },
+    reasons: COMPLAINT_REASONS,
+    message: complaintMessage(receipt.id, '<reason>'),
+    window_ends_at: ends,
+    not_valid: 'Disagreeing with the decision is not a valid complaint. You paid for an honest answer, not a yes.',
+    what_happens: 'Pitch402 reviews it. If upheld, you are refunded in full from Pitch402’s fee revenue and the complaint goes on the curator’s public record.',
+  }
+}
+
 function serializeDecision(receipt: Receipt, base: string) {
   const f = receipt.feedback
   if (!f) return null
@@ -413,6 +634,7 @@ function serializeDecision(receipt: Receipt, base: string) {
             message: ratingMessage(receipt.id, 0).replace(' 0 out of 5', ' <usefulness> out of 5'),
           }
         : null,
+    complain: complainAction(receipt, base),
   }
 }
 
@@ -436,6 +658,7 @@ export function serializeSubmission(base: string, receipt: Receipt, playlist: Pl
     deadline: receipt.deadline,
     decided_at: receipt.decidedAt,
     decision: serializeDecision(receipt, base),
+    complaint: serializeComplaint(receipt),
     playlist_id: receipt.playlistId,
     playlist_name: playlist.name,
     cycle: receipt.cycle,

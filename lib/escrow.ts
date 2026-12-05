@@ -257,3 +257,7 @@ export const refundReview = (submissionId: string): Promise<Hex> => send('refund
 export function explorerTx(hash: string | null): string | null {
   return hash ? `https://sepolia.basescan.org/tx/${hash}` : null
 }
+
+export function explorerAddress(address: string): string {
+  return `https://sepolia.basescan.org/address/${address}`
+}

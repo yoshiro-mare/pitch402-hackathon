@@ -129,6 +129,44 @@ for (const action of ['accept', 'reject', 'cancel']) {
 const rate = await post('/api/v1/submissions/rcpt_nope/rate', { usefulness: 4, signature: '0x00' })
 check('rating an unknown submission is 404', rate.status === 404, String(rate.status))
 
+// --- bad reviews: complaints, suspension, platform stats ----------------------------
+check('playlist detail says whether the curator is suspended', typeof demo.body?.suspended === 'boolean', String(demo.body?.suspended))
+const complainNope = await post('/api/v1/submissions/rcpt_nope/complain', { reason: 'copy_paste', signature: '0x00' })
+check('complaining about an unknown submission is 404', complainNope.status === 404, String(complainNope.status))
+const resolveAnon = await post('/api/v1/submissions/rcpt_nope/complaint/resolve', { upheld: false, note: 'nothing to see here' })
+check('only the operator can rule on complaints', resolveAnon.status === 403 && resolveAnon.body?.error?.code === 'operator_only', JSON.stringify(resolveAnon.body))
+check('agent.json lists the complain and stats endpoints',
+  ['/api/v1/submissions/{id}/complain', '/api/v1/stats'].every((p) => agent.body?.endpoints?.some((e) => e.path === p)))
+const stats = await get('/api/v1/stats')
+check('stats are served', stats.status === 200 && typeof stats.body?.reviews?.decided === 'number' && typeof stats.body?.usdc?.paid_to_curators === 'string', JSON.stringify(stats.body).slice(0, 200))
+check('stats add up: decided = accepted + declined', stats.body?.reviews?.decided === stats.body?.reviews?.accepted + stats.body?.reviews?.declined)
+check('stats never mention stream counts as data', !('streams' in (stats.body ?? {})))
+
+// A decided review still in its complaint window, if this server has one: the
+// refusals below write nothing.
+const profileUrl = trust?.profile_url
+const recent = profileUrl ? (await fetch(profileUrl).then((r) => r.json()).catch(() => ({}))).recent ?? [] : []
+const decided = recent.find((r) => ['accepted', 'declined'].includes(r.status))
+if (decided) {
+  const sub = await get(`/api/v1/submissions/${decided.submission_id}`)
+  const c = sub.body?.decision?.complain
+  if (c) {
+    check('a decided review offers complain to the paying wallet, with reasons and a message to sign',
+      c.reasons?.length === 4 && c.message.includes('<reason>') && /not a valid complaint/.test(c.not_valid), JSON.stringify(c))
+    const disagree = await post(`/api/v1/submissions/${decided.submission_id}/complain`, { reason: 'disagree', signature: '0x00' })
+    check('"I disagree" is refused as a reason', disagree.status === 400 && disagree.body?.error?.code === 'invalid_reason', JSON.stringify(disagree.body))
+    const { privateKeyToAccount, generatePrivateKey } = await import('viem/accounts')
+    const stranger = privateKeyToAccount(generatePrivateKey())
+    const signature = await stranger.signMessage({ message: c.message.replace('<reason>', 'copy_paste') })
+    const forged = await post(`/api/v1/submissions/${decided.submission_id}/complain`, { reason: 'copy_paste', signature })
+    check('a complaint signed by anyone but the payer is refused', forged.status === 403 && forged.body?.error?.code === 'not_the_payer', JSON.stringify(forged.body))
+  } else {
+    console.log(`skip  complaint checks: ${decided.submission_id} is outside its window or already has a complaint`)
+  }
+} else {
+  console.log('skip  complaint checks: no decided review on this server')
+}
+
 // --- CORS for browser agents -------------------------------------------------------
 const pre = await fetch(`${base}/api/v1/curator/me`, { method: 'OPTIONS' })
 check('CORS preflight allows bearer auth', (pre.headers.get('access-control-allow-headers') ?? '').includes('authorization'))

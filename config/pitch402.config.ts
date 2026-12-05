@@ -226,6 +226,32 @@ export const FEEDBACK_RULES = {
 } as const
 
 /**
+ * Quality guards on a decision (docs/REVIEWS.md "Bad reviews").
+ *
+ * Copy-paste: a decision whose text is a near-duplicate of feedback the same
+ * curator already gave is refused before any money moves. Similarity is the
+ * Jaccard index of word 3-grams; only texts of at least `minWords` words are
+ * compared, so short accept notes like "Love it, added" are never blocked.
+ *
+ * Complaints: the paying wallet can report a decided review within
+ * `windowDays`. The operator rules; an upheld complaint is refunded from
+ * Pitch402's fee revenue and counts against the curator. `suspendAt` upheld
+ * complaints within `suspendWindowDays` stop the curator's playlists selling.
+ */
+export const DUPLICATE_FEEDBACK = {
+  threshold: 0.8,
+  minWords: 20,
+  shingle: 3,
+} as const
+
+export const COMPLAINTS = {
+  windowDays: 7,
+  detailsMaxChars: 500,
+  suspendAt: 3,
+  suspendWindowDays: 90,
+} as const
+
+/**
  * After a track is accepted and added, the daily check watches it this long,
  * so the public record can say whether curators keep what they accept.
  * The curator decides how long a track stays; nobody pays for it.

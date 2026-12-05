@@ -12,7 +12,7 @@
  * the feedback they read is the feedback the curator committed to when paid.
  */
 import { keccak256, toBytes } from 'viem'
-import { FEEDBACK_RULES } from '@/config/pitch402.config'
+import { DUPLICATE_FEEDBACK, FEEDBACK_RULES } from '@/config/pitch402.config'
 
 export type DecisionInput = { accepted: boolean; text: string; fitRating: number | null }
 
@@ -88,4 +88,71 @@ export function feedbackHash(submissionId: string, d: DecisionInput): `0x${strin
 /** The message the paying wallet signs to rate the feedback it received. */
 export function ratingMessage(submissionId: string, usefulness: number): string {
   return `Pitch402: I rate the feedback on submission ${submissionId} as ${usefulness} out of 5.`
+}
+
+// --- copy-paste guard ------------------------------------------------------------
+
+function shingles(text: string, size: number = DUPLICATE_FEEDBACK.shingle): Set<string> {
+  const words = text
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+  const out = new Set<string>()
+  for (let i = 0; i + size <= words.length; i++) out.add(words.slice(i, i + size).join(' '))
+  return out
+}
+
+/** Jaccard similarity of two texts' word 3-grams, 0 (nothing shared) to 1 (same words, same order). */
+export function similarity(a: string, b: string): number {
+  const x = shingles(a)
+  const y = shingles(b)
+  if (x.size === 0 || y.size === 0) return 0
+  let shared = 0
+  for (const s of x) if (y.has(s)) shared += 1
+  return shared / (x.size + y.size - shared)
+}
+
+/**
+ * The closest earlier feedback this text nearly repeats, or null. Texts shorter
+ * than DUPLICATE_FEEDBACK.minWords are not compared: a short "Great track,
+ * added" is a fair thing to say twice.
+ */
+export function findNearDuplicate(
+  text: string,
+  earlier: { id: string; text: string }[],
+): { id: string; similarity: number } | null {
+  if (wordCount(text) < DUPLICATE_FEEDBACK.minWords) return null
+  let best: { id: string; similarity: number } | null = null
+  for (const e of earlier) {
+    if (wordCount(e.text) < DUPLICATE_FEEDBACK.minWords) continue
+    const s = similarity(text, e.text)
+    if (s >= DUPLICATE_FEEDBACK.threshold && (!best || s > best.similarity)) best = { id: e.id, similarity: s }
+  }
+  return best
+}
+
+// --- complaints ------------------------------------------------------------------
+
+export const COMPLAINT_REASONS = [
+  { id: 'copy_paste', label: 'Copy-pasted or template feedback' },
+  { id: 'did_not_listen', label: 'The feedback shows they did not listen' },
+  { id: 'off_topic', label: 'Incoherent, or about another track' },
+  { id: 'abusive', label: 'Abusive or offensive' },
+] as const
+
+export type ComplaintReasonId = (typeof COMPLAINT_REASONS)[number]['id']
+
+export function isComplaintReason(v: unknown): v is ComplaintReasonId {
+  return typeof v === 'string' && COMPLAINT_REASONS.some((r) => r.id === v)
+}
+
+export function complaintReasonLabel(id: string): string {
+  return COMPLAINT_REASONS.find((r) => r.id === id)?.label ?? id
+}
+
+/** The message the paying wallet signs to report a review. */
+export function complaintMessage(submissionId: string, reason: string): string {
+  return `Pitch402: I report the review on submission ${submissionId}: ${reason}.`
 }

@@ -45,6 +45,8 @@ type Playlist = Listing & {
   spots_per_cycle: number
   spots_remaining: number
   curator_trust?: CuratorTrust
+  /** true while the curator is paused for upheld complaints; buying is refused */
+  suspended?: boolean
   pricing: { review_price: string; amount?: string; currency: string; note: string }
   review?: { window_hours: number; note: string }
   payment: { default_network: string; networks: NetworkInfo[] }
@@ -220,7 +222,8 @@ export default function Demo() {
 
   const amount = quote?.price.amount ?? null
   const selectedTotal = amount ? `${amount} USDC` : '—'
-  const canBuy = quote !== null && !full && !quoting
+  const suspended = playlist?.suspended === true
+  const canBuy = quote !== null && !full && !quoting && !suspended
   const policy = playlist?.ai_policy
   const policyBlocks =
     policy?.policy === 'no_ai' ? aiUsage !== 'none' : policy?.policy === 'no_generated' ? aiUsage === 'generated' : false
@@ -391,6 +394,12 @@ export default function Demo() {
           )}
         </Panel>
       )}
+      {suspended && (
+        <Notice tone="bad">
+          <b>This curator is paused.</b> Too many complaints about their reviews were upheld recently, so new reviews cannot be bought
+          until the pause ends. Nothing can be charged.
+        </Notice>
+      )}
 
       <form onSubmit={buyWithWallet} className="dm-checkout" style={{ marginTop: 8 }}>
         {/* ── left: what you are buying ─────────────────────────────── */}
@@ -481,11 +490,12 @@ export default function Demo() {
             <Chip>AI: {aiUsage}</Chip>
             <Chip>Refunded if no decision</Chip>
           </div>
+          {suspended && <Notice tone="bad">This curator is paused. Paying is turned off.</Notice>}
           {full && <Notice tone="warn">Every review slot in this cycle is taken. The next cycle&rsquo;s waitlist is free to join through the API.</Notice>}
           {requoted && <Notice tone="warn">{requoted}</Notice>}
 
           <button type="submit" className="ui-btn ui-btn--accent" style={{ padding: '16px 20px', fontSize: 15, width: '100%' }} disabled={paying || busy || !canBuy || policyBlocks}>
-            {full ? 'No review slots left' : paying ? 'Waiting for your wallet…' : wallet ? `Pay for a review — ${selectedTotal}` : `Connect wallet & pay — ${selectedTotal}`}
+            {suspended ? 'This curator is paused' : full ? 'No review slots left' : paying ? 'Waiting for your wallet…' : wallet ? `Pay for a review — ${selectedTotal}` : `Connect wallet & pay — ${selectedTotal}`}
           </button>
 
           <div style={{ font: `11px ${MONO}`, lineHeight: 1.7, color: MUTED }}>

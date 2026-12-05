@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { withX402 } from '@x402/next'
 import { decodePaymentSignatureHeader } from '@x402/core/http'
 import {
+  COMPLAINTS,
   DEFAULT_TERM,
   REVIEW_WINDOW_HOURS,
   isPurchasableTerm,
@@ -30,6 +31,7 @@ import { cycleEnd, priorityEntry, priorityFor, type Priority } from '@/lib/cycle
 import { normalizeTrackUri, trackIdFrom } from '@/lib/track'
 import { curatorWalletFor, reviewDeadline, serializeSubmission } from '@/lib/review'
 import { feeFor } from '@/lib/fees'
+import { curatorSuspended } from '@/lib/trust'
 import { escrowEnabled, escrowVersionMismatch } from '@/lib/escrow'
 import { acceptsList, resolveNetwork } from '@/lib/networks'
 import { SpotifyError, getTrack, serializeTrack, spotifyConfigured, type SpotifyTrack } from '@/lib/spotify'
@@ -61,6 +63,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const playlist = await getPlaylist(id)
   if (!playlist) {
     return error(404, 'playlist_not_found', `no playlist with id "${id}"`)
+  }
+
+  // Too many upheld complaints about this curator's reviews: nobody pays them
+  // for a review until the oldest ones age out of the window. Checked before
+  // the 402, so nothing is charged.
+  if (await curatorSuspended(playlist.curatorId)) {
+    return error(403, 'curator_suspended', `This curator has ${COMPLAINTS.suspendAt} or more upheld complaints in ${COMPLAINTS.suspendWindowDays} days, so their reviews cannot be bought right now. Nothing was charged.`, {
+      curator_profile: playlist.curatorId ? `${base}/api/v1/curators/${playlist.curatorId}` : null,
+    })
   }
 
   if (!/^\d+$/.test(n)) {

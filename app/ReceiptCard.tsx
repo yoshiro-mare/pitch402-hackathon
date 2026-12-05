@@ -50,6 +50,31 @@ type Decision = {
   artist_rating: number | null
   artist_rated_at: string | null
   rate: { method: string; url: string; who: string; message: string } | null
+  /** null once a complaint is filed, outside the window, or before a decision */
+  complain?: Complain | null
+}
+
+type Complain = {
+  method: string
+  url: string
+  who: string
+  reasons: { id: string; label: string }[]
+  /** "Pitch402: I report the review on submission {id}: <reason>." */
+  message: string
+  window_ends_at: string | null
+  not_valid: string
+  what_happens?: string
+}
+
+export type Complaint = {
+  reason: string
+  reason_label: string
+  details: string | null
+  filed_at: string
+  status: 'open' | 'upheld' | 'dismissed'
+  resolved_at: string | null
+  resolution_note: string | null
+  refund_tx_url: string | null
 }
 
 type KeptCheck = {
@@ -75,6 +100,7 @@ export type ReceiptData = {
   deadline: string | null
   decided_at?: string | null
   decision?: Decision | null
+  complaint?: Complaint | null
   slot?: number
   spot: number
   term?: string
@@ -101,9 +127,38 @@ type StepState = 'done' | 'now' | 'todo' | 'failed'
 const PAID_TO_CURATOR = new Set(['accepted', 'declined', 'placed', 'completed'])
 const REFUNDED = new Set(['cancelled', 'expired', 'rejected'])
 
-/** Keep polling while the review is open, or while an accepted track is still being added. */
+/**
+ * Keep polling while the review is open, while an accepted track is still
+ * being added, or while a complaint waits for a ruling.
+ */
 function isLive(r: ReceiptData): boolean {
-  return r.status === 'pending_review' || (r.status === 'accepted' && r.spotify.status !== 'placed' && r.spotify.status !== 'failed')
+  return (
+    r.status === 'pending_review' ||
+    (r.status === 'accepted' && r.spotify.status !== 'placed' && r.spotify.status !== 'failed') ||
+    r.complaint?.status === 'open'
+  )
+}
+
+/**
+ * personal_sign from the paying wallet, then POST. Rating and reporting both
+ * work this way, so neither needs a login.
+ */
+async function signAndPost(wallet: Hex, message: string, url: string, body: Record<string, unknown>): Promise<void> {
+  const provider = injected()
+  if (!provider) throw new Error('No browser wallet found.')
+  const client = createWalletClient({ account: wallet, chain: baseSepolia, transport: custom(provider) })
+  const signature = await client.signMessage({ account: wallet, message })
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ...body, signature }),
+  })
+  const out = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(out?.error?.message ?? `HTTP ${res.status}`)
+}
+
+function isPayerOf(r: ReceiptData, wallet: Hex | null): wallet is Hex {
+  return wallet !== null && !!r.payer && wallet.toLowerCase() === r.payer.toLowerCase()
 }
 
 export default function ReceiptCard({ initial, tx, wallet }: { initial: ReceiptData; tx: string | null; wallet?: Hex | null }) {
@@ -249,6 +304,8 @@ export default function ReceiptCard({ initial, tx, wallet }: { initial: ReceiptD
 
       {r.decision && <RateFeedback r={r} wallet={wallet ?? null} onRated={setR} />}
 
+      {r.complaint ? <ComplaintStatus c={r.complaint} /> : r.decision?.complain && <ReportReview r={r} wallet={wallet ?? null} onFiled={setR} />}
+
       <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', marginTop: 16, font: `11px ${MONO}`, letterSpacing: '0.1em', textTransform: 'uppercase' }}>
         <a className="ui-link" href={r.receipt_url} target="_blank" rel="noreferrer">
           Submission JSON ↗
@@ -341,31 +398,21 @@ function RateFeedback({ r, wallet, onRated }: { r: ReceiptData; wallet: Hex | nu
   }
   if (!d.rate) return null
 
-  const isPayer = wallet !== null && !!r.payer && wallet.toLowerCase() === r.payer.toLowerCase()
-  if (!isPayer) {
+  if (!isPayerOf(r, wallet)) {
     return (
       <p style={{ margin: '14px 0 0', font: `11px ${MONO}`, lineHeight: 1.6, color: MUTED }}>
         Not rated yet. The wallet that paid can rate this feedback from 1 to 5; ratings feed the curator&rsquo;s public record.
       </p>
     )
   }
+  const payer = wallet
 
   async function rate() {
     setBusy(true)
     setErr(null)
     try {
-      const provider = injected()
-      if (!provider || !wallet) throw new Error('No browser wallet found.')
       const message = d.rate!.message.replace('<usefulness>', String(value))
-      const client = createWalletClient({ account: wallet, chain: baseSepolia, transport: custom(provider) })
-      const signature = await client.signMessage({ account: wallet, message })
-      const res = await fetch(d.rate!.url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ usefulness: value, signature }),
-      })
-      const body = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`)
+      await signAndPost(payer, message, d.rate!.url, { usefulness: value })
       // The rate response carries no track details; re-read the full submission.
       const fresh = await fetch(r.receipt_url).then((x) => (x.ok ? x.json() : null))
       if (fresh) onRated(fresh)
@@ -399,6 +446,125 @@ function RateFeedback({ r, wallet, onRated }: { r: ReceiptData; wallet: Hex | nu
         1 is useless, 5 is very useful. A free signature, no transaction. It feeds the curator&rsquo;s public record.
       </p>
       {err && <Notice tone="bad">{err}</Notice>}
+    </div>
+  )
+}
+
+/**
+ * The paying wallet can report a review that was not a real one. Quiet on
+ * purpose: a link, not a button, and the form says up front that disagreeing
+ * with the decision is not a reason.
+ */
+function ReportReview({ r, wallet, onFiled }: { r: ReceiptData; wallet: Hex | null; onFiled: (r: ReceiptData) => void }) {
+  const c = r.decision!.complain!
+  const [open, setOpen] = useState(false)
+  const [reason, setReason] = useState<string | null>(null)
+  const [details, setDetails] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  if (!isPayerOf(r, wallet)) return null
+  const payer = wallet
+  const tooLong = details.length > 500
+
+  async function report() {
+    if (!reason) return
+    setBusy(true)
+    setErr(null)
+    try {
+      const message = c.message.replace('<reason>', reason)
+      const extra = details.trim() ? { details: details.trim() } : {}
+      await signAndPost(payer, message, c.url, { reason, ...extra })
+      const fresh = await fetch(r.receipt_url).then((x) => (x.ok ? x.json() : null))
+      if (fresh) onFiled(fresh)
+    } catch (e) {
+      setErr(explain(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!open) {
+    return (
+      <div style={{ marginTop: 12, font: `11px ${MONO}`, lineHeight: 1.6, color: MUTED }}>
+        <button type="button" className="ui-link" onClick={() => setOpen(true)} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', font: 'inherit', color: MUTED }}>
+          Report this review
+        </button>
+        {c.window_ends_at && <span style={{ color: DIM }}> · open until {fmtDate(c.window_ends_at)}</span>}
+      </div>
+    )
+  }
+
+  return (
+    <div style={{ marginTop: 16, borderTop: `1px solid ${LINE}`, paddingTop: 14 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+        <Eyebrow>Report this review</Eyebrow>
+        <button type="button" className="ui-link" onClick={() => setOpen(false)} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', font: `11px ${MONO}`, color: MUTED }}>
+          Cancel
+        </button>
+      </div>
+      <Notice tone="warn">
+        <b>{c.not_valid}</b>
+      </Notice>
+      <fieldset style={{ border: 'none', margin: '14px 0 0', padding: 0, display: 'grid', gap: 8 }}>
+        <legend style={{ font: `10px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED, marginBottom: 8, padding: 0 }}>What was wrong with it</legend>
+        {c.reasons.map((x) => (
+          <label key={x.id} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 14, cursor: 'pointer' }}>
+            <input type="radio" name={`complaint-${r.submission_id ?? r.receipt_url}`} value={x.id} checked={reason === x.id} onChange={() => setReason(x.id)} style={{ accentColor: INK }} />
+            {x.label}
+          </label>
+        ))}
+      </fieldset>
+      <label style={{ display: 'flex', flexDirection: 'column', gap: 7, marginTop: 14 }}>
+        <span style={{ font: `10px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>Details · optional · {details.length}/500</span>
+        <textarea
+          className="ui-input"
+          rows={3}
+          value={details}
+          onChange={(e) => setDetails(e.target.value)}
+          style={{ background: BG, border: `1px solid ${tooLong ? BAD : LINE_2}`, borderRadius: 2, color: INK, padding: '10px 12px', font: 'inherit', fontSize: 14, lineHeight: 1.5, resize: 'vertical' }}
+        />
+      </label>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginTop: 12 }}>
+        <button type="button" className="ui-btn ui-btn--danger ui-btn--sm" disabled={busy || !reason || tooLong} onClick={report}>
+          {busy ? 'Sign in your wallet…' : 'Sign and report'}
+        </button>
+        <span style={{ font: `11px ${MONO}`, color: MUTED, lineHeight: 1.6 }}>A free signature from the wallet that paid. One report per review.</span>
+      </div>
+      {c.what_happens && <p style={{ margin: '10px 0 0', font: `11px ${MONO}`, lineHeight: 1.6, color: MUTED }}>{c.what_happens}</p>}
+      {err && <Notice tone="bad">{err}</Notice>}
+    </div>
+  )
+}
+
+/** A filed complaint: under review, upheld with its refund, or dismissed with the reason. */
+function ComplaintStatus({ c }: { c: Complaint }) {
+  const tone =
+    c.status === 'upheld'
+      ? { text: 'Upheld · refunded', color: BAD }
+      : c.status === 'dismissed'
+        ? { text: 'Dismissed', color: MUTED_2 }
+        : { text: 'Under review', color: WARN }
+  return (
+    <div style={{ marginTop: 16, borderTop: `1px solid ${LINE}`, paddingTop: 14 }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+        <Eyebrow>Your report</Eyebrow>
+        <span style={{ font: `10px ${MONO}`, letterSpacing: '0.12em', textTransform: 'uppercase', color: tone.color }}>{tone.text}</span>
+      </div>
+      <div style={{ marginTop: 8 }}>
+        <KV k="Reason">{c.reason_label}</KV>
+        {c.details && <KV k="Details">{c.details}</KV>}
+        <KV k="Filed">{fmtDate(c.filed_at)}</KV>
+        {c.resolved_at && <KV k="Resolved">{fmtDate(c.resolved_at)}</KV>}
+        {c.resolution_note && <KV k="Ruling">{c.resolution_note}</KV>}
+        {c.status === 'upheld' && c.refund_tx_url && (
+          <KV k="Refund">
+            <a className="ui-link" href={c.refund_tx_url} target="_blank" rel="noreferrer" style={{ font: `12px ${MONO}` }}>
+              refund transaction ↗
+            </a>
+          </KV>
+        )}
+      </div>
     </div>
   )
 }

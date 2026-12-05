@@ -28,6 +28,7 @@ import {
   BAD,
   BG,
   Chip,
+  ComplaintPill,
   DIM,
   Eyebrow,
   Field,
@@ -121,6 +122,16 @@ type Submission = {
   decided_at?: string | null
   added_at?: string
   spotify: { status: string; playlist_url: string | null; error: string | null; retry: unknown }
+  complaint?: {
+    reason: string
+    reason_label: string
+    details: string | null
+    filed_at: string
+    status: 'open' | 'upheld' | 'dismissed'
+    resolved_at: string | null
+    resolution_note: string | null
+    refund_tx_url: string | null
+  } | null
   escrow: { payout_on_decision?: Split; payout_on_accept?: Split; close_tx_url: string | null; open_tx_url?: string | null }
 }
 type Queue = { count: number; pending: number; removed_from_playlist: number; submissions: Submission[] }
@@ -137,8 +148,16 @@ async function api<T>(token: string, path: string, init: RequestInit = {}): Prom
     headers: { 'content-type': 'application/json', accept: 'application/json', authorization: `Bearer ${token}`, ...init.headers },
   })
   const body = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(body?.error?.message ?? `HTTP ${res.status}`)
+  if (!res.ok) {
+    const code: string | undefined = body?.error?.code
+    throw new Error(body?.error?.message ?? (code && FALLBACK_ERROR[code]) ?? `HTTP ${res.status}`)
+  }
   return body as T
+}
+
+/** Only used when the API sends a code without a message. The API's own words win. */
+const FALLBACK_ERROR: Record<string, string> = {
+  duplicate_feedback: 'This feedback is nearly identical to one you already gave. Write it for this track.',
 }
 
 export default function CuratorPage() {
@@ -287,6 +306,12 @@ export default function CuratorPage() {
     >
       <Eyebrow dash>Curator desk · {me.playlists.length} playlist{me.playlists.length === 1 ? '' : 's'}</Eyebrow>
       <Title>{open.length ? `${open.length} to review` : 'All caught up'}</Title>
+      {me.public_trust.complaints?.suspended && (
+        <Notice tone="bad">
+          <b>Selling is paused: {me.public_trust.complaints.suspend_at ?? 3} upheld complaints in 90 days.</b> Artists cannot buy new reviews on
+          your playlists until the count drops. Reviews already paid for can still be decided.
+        </Notice>
+      )}
       {notice && <Notice tone={notice.tone}>{notice.text}</Notice>}
 
       <Section
@@ -437,6 +462,9 @@ function QueueCard({ s, busy, token, run }: { s: Submission; busy: string | null
   const [mode, setMode] = useState<'accept' | 'decline' | null>(null)
   const [text, setText] = useState('')
   const [fit, setFit] = useState('')
+  // Errors from accept/decline show here, next to the text they are about
+  // (e.g. duplicate_feedback), not only at the top of the page.
+  const [formErr, setFormErr] = useState<string | null>(null)
   const left = timeLeft(s.deadline)
   const split = splitOf(s)
   const words = wordCount(text)
@@ -449,18 +477,24 @@ function QueueCard({ s, busy, token, run }: { s: Submission; busy: string | null
     if (!mode) return
     const id = s.submission_id
     const fitRating = fit === '' ? undefined : Number(fit)
+    setFormErr(null)
     void run(`${mode}-${id}`, async () => {
-      if (mode === 'accept') {
-        const r = await api<{ status: string; spotify?: { status: string } }>(token, `/api/v1/submissions/${id}/accept`, {
-          method: 'POST',
-          body: JSON.stringify({ note: text, fit_rating: fitRating }),
-        })
-        return r.spotify?.status === 'placed'
-          ? 'Accepted and paid. The track is on your playlist.'
-          : 'Accepted and paid. The Spotify write did not go through; retry it below, free.'
+      try {
+        if (mode === 'accept') {
+          const r = await api<{ status: string; spotify?: { status: string } }>(token, `/api/v1/submissions/${id}/accept`, {
+            method: 'POST',
+            body: JSON.stringify({ note: text, fit_rating: fitRating }),
+          })
+          return r.spotify?.status === 'placed'
+            ? 'Accepted and paid. The track is on your playlist.'
+            : 'Accepted and paid. The Spotify write did not go through; retry it below, free.'
+        }
+        await api(token, `/api/v1/submissions/${id}/reject`, { method: 'POST', body: JSON.stringify({ feedback: text, fit_rating: fitRating }) })
+        return 'Declined and paid. The artist gets your feedback.'
+      } catch (err) {
+        // Shown inline under the form; the text stays so it can be rewritten.
+        setFormErr(explain(err))
       }
-      await api(token, `/api/v1/submissions/${id}/reject`, { method: 'POST', body: JSON.stringify({ feedback: text, fit_rating: fitRating }) })
-      return 'Declined and paid. The artist gets your feedback.'
     })
   }
 
@@ -520,7 +554,10 @@ function QueueCard({ s, busy, token, run }: { s: Submission; busy: string | null
               className="ui-input"
               rows={mode === 'accept' ? 3 : 6}
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => {
+                setText(e.target.value)
+                setFormErr(null)
+              }}
               placeholder={
                 mode === 'accept'
                   ? 'What made it a yes.'
@@ -547,6 +584,7 @@ function QueueCard({ s, busy, token, run }: { s: Submission; busy: string | null
               The text is hashed into the payout transaction, so it cannot be edited later. The artist can rate how useful it was.
             </span>
           </div>
+          {formErr && <Notice tone="bad">{formErr}</Notice>}
         </div>
       )}
     </Panel>
@@ -611,6 +649,7 @@ function RecentDecisions({ done, startOpen }: { done: Submission[]; startOpen: b
                   </div>
                 </div>
                 <StatusPill status={s.status} />
+                {s.complaint && <ComplaintPill status={s.complaint.status} />}
                 {s.escrow.close_tx_url ? (
                   <a className="ui-link" style={{ font: `11px ${MONO}` }} href={s.escrow.close_tx_url} target="_blank" rel="noreferrer">
                     tx ↗
@@ -619,7 +658,7 @@ function RecentDecisions({ done, startOpen }: { done: Submission[]; startOpen: b
                   <span style={{ font: `11px ${MONO}`, color: DIM }}>—</span>
                 )}
               </div>
-              {(s.decision || kept || v2Removed || s.status_reason) && (
+              {(s.decision || kept || v2Removed || s.status_reason || s.complaint) && (
                 <div style={{ marginLeft: 50, marginTop: 8, display: 'grid', gap: 6 }}>
                   {s.decision && (
                     <div style={{ fontSize: 14, lineHeight: 1.5, color: MUTED_2, whiteSpace: 'pre-wrap' }}>
@@ -636,6 +675,21 @@ function RecentDecisions({ done, startOpen }: { done: Submission[]; startOpen: b
                     {v2Removed && <span style={{ color: BAD }}>v2: removed before its paid term ended ({fmtDate(v2Removed)})</span>}
                     {!s.decision && s.status_reason && <span>{s.status_reason}</span>}
                   </div>
+                  {s.complaint && (
+                    <div style={{ font: `11px ${MONO}`, lineHeight: 1.6, color: MUTED }}>
+                      Artist reported: <span style={{ color: MUTED_2 }}>{s.complaint.reason_label}</span>
+                      {s.complaint.details ? ` · “${s.complaint.details}”` : ''}
+                      {s.complaint.resolution_note ? ` · Ruling: ${s.complaint.resolution_note}` : ''}
+                      {s.complaint.status === 'upheld' && s.complaint.refund_tx_url && (
+                        <>
+                          {' · '}
+                          <a className="ui-link" href={s.complaint.refund_tx_url} target="_blank" rel="noreferrer">
+                            refund tx ↗
+                          </a>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -813,6 +867,7 @@ function PublicRecord({ trust, earned }: { trust: Trust; earned: number }) {
   const rated = trust.feedback_rated ?? trust.feedback?.rated
   const keptShare = trust.kept_share ?? trust.kept?.kept_share ?? null
   const refunded = trust.refunded_usdc ?? trust.money?.refunded ?? 0
+  const complaints = trust.complaints
   return (
     <>
       {c && (
@@ -824,6 +879,9 @@ function PublicRecord({ trust, earned }: { trust: Trust; earned: number }) {
           <Stat label="Expired" value={c.expired_without_decision} tone={c.expired_without_decision ? 'bad' : undefined} />
           <Stat label="Paid to you · net" value={usd(earned)} unit="USDC" tone="ok" />
           <Stat label="Refunded" value={usd(refunded)} unit="USDC" />
+          {complaints && (
+            <Stat label="Complaints upheld" value={complaints.upheld} unit={`of ${complaints.filed} filed`} tone={complaints.upheld ? 'bad' : undefined} />
+          )}
         </StatGrid>
       )}
       <div style={{ display: 'flex', gap: 'clamp(16px,3vw,36px)', flexWrap: 'wrap', marginTop: 16, font: `11px ${MONO}`, letterSpacing: '0.1em', textTransform: 'uppercase', color: MUTED }}>
@@ -844,6 +902,21 @@ function PublicRecord({ trust, earned }: { trust: Trust; earned: number }) {
         <span>
           Kept {KEPT_AFTER_DAYS}+ days <span style={{ color: INK }}>{pct(keptShare)}</span>
         </span>
+        {complaints && (
+          <span>
+            Complaints <span style={{ color: INK }}>{complaints.filed} filed · {complaints.upheld} upheld</span>
+            {complaints.open ? ` · ${complaints.open} open` : ''}
+          </span>
+        )}
+        {complaints?.upheld_last_90_days !== undefined && (
+          <span>
+            Upheld in 90 days{' '}
+            <span style={{ color: complaints.upheld_last_90_days ? BAD : INK }}>
+              {complaints.upheld_last_90_days}
+              {complaints.suspend_at ? ` / ${complaints.suspend_at} pauses selling` : ''}
+            </span>
+          </span>
+        )}
       </div>
       <p style={{ color: MUTED_2, fontSize: 14, lineHeight: 1.6, margin: '14px 0 0', maxWidth: '52em' }}>
         {trust.note} Artists see this on your playlists and quotes before they pay. Letting reviews expire counts against you; so does

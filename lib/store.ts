@@ -105,6 +105,26 @@ export type Feedback = {
   hash: string
 }
 
+export type ComplaintReason = 'copy_paste' | 'did_not_listen' | 'off_topic' | 'abusive'
+export type ComplaintStatus = 'open' | 'upheld' | 'dismissed'
+
+/**
+ * The paying wallet's signed report that a review was not done properly. See
+ * docs/REVIEWS.md "Complaints". Disagreeing with a decision is not a reason.
+ * The operator rules on it; an upheld complaint is refunded from Pitch402's
+ * fee revenue (refundTx) and counts against the curator.
+ */
+export type Complaint = {
+  reason: ComplaintReason
+  details: string | null
+  filedAt: string
+  signature: string
+  status: ComplaintStatus
+  resolvedAt: string | null
+  resolutionNote: string | null
+  refundTx: string | null
+}
+
 export function isActive(status: SubmissionStatus): boolean {
   return ACTIVE_STATUSES.includes(status)
 }
@@ -160,6 +180,8 @@ export type SoldSpot = {
   artistRatedAt: string | null
   /** how the artist says AI was used in the track */
   aiUsage: AiUsage
+  /** the payer's complaint about the review, if they filed one */
+  complaint: Complaint | null
 }
 
 export type Receipt = SoldSpot & {
@@ -253,6 +275,7 @@ export type SubmissionPatch = Partial<
     | 'feedback'
     | 'artistRating'
     | 'artistRatedAt'
+    | 'complaint'
   >
 >
 
@@ -354,6 +377,7 @@ function buildReceipt(playlist: Playlist, input: SellInput, receiptId: string, a
     artistRating: null,
     artistRatedAt: null,
     aiUsage: input.aiUsage,
+    complaint: null,
     id: receiptId,
     playlistId: playlist.id,
     currency: 'USDC',
@@ -727,6 +751,46 @@ type SpotRow = {
   artist_rating: number | null
   artist_rated_at: string | null
   ai_usage: string | null
+  complaint: ComplaintRow | null
+}
+
+type ComplaintRow = {
+  reason: ComplaintReason
+  details: string | null
+  filed_at: string
+  signature: string
+  status: ComplaintStatus
+  resolved_at: string | null
+  resolution_note: string | null
+  refund_tx: string | null
+}
+
+function toComplaint(row: ComplaintRow | null | undefined): Complaint | null {
+  if (!row) return null
+  return {
+    reason: row.reason,
+    details: row.details,
+    filedAt: row.filed_at,
+    signature: row.signature,
+    status: row.status,
+    resolvedAt: row.resolved_at,
+    resolutionNote: row.resolution_note,
+    refundTx: row.refund_tx,
+  }
+}
+
+function fromComplaint(c: Complaint | null): ComplaintRow | null {
+  if (!c) return null
+  return {
+    reason: c.reason,
+    details: c.details,
+    filed_at: c.filedAt,
+    signature: c.signature,
+    status: c.status,
+    resolved_at: c.resolvedAt,
+    resolution_note: c.resolutionNote,
+    refund_tx: c.refundTx,
+  }
 }
 
 type WaitlistRow = {
@@ -789,6 +853,8 @@ function toSold(row: SpotRow): SoldSpot {
     artistRating: row.artist_rating,
     artistRatedAt: row.artist_rated_at,
     aiUsage: (row.ai_usage ?? 'not_stated') as AiUsage,
+    // Absent before migration 006 ran: read as "no complaint".
+    complaint: toComplaint(row.complaint),
   }
 }
 
@@ -962,6 +1028,7 @@ const postgres = {
     }
     if (patch.artistRating !== undefined) row.artist_rating = patch.artistRating
     if (patch.artistRatedAt !== undefined) row.artist_rated_at = patch.artistRatedAt
+    if (patch.complaint !== undefined) row.complaint = fromComplaint(patch.complaint)
     const { error } = await db().from('spots').update(row).eq('id', receiptId)
     if (error) throw new Error(`updateSubmission: ${error.message}`)
     if (patch.status !== undefined) {

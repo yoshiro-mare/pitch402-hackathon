@@ -116,6 +116,17 @@ export async function GET(req: NextRequest) {
       },
       {
         method: 'POST',
+        path: '/api/v1/submissions/{id}/complain',
+        description:
+          'The paying wallet reports a bad review, once, within 7 days of the decision: { reason: copy_paste|did_not_listen|off_topic|abusive, details?, signature } over decision.complain.message. Disagreeing with a decision is not a reason. Upheld complaints are refunded from Pitch402 fees and count against the curator.',
+      },
+      {
+        method: 'GET',
+        path: '/api/v1/stats',
+        description: 'Platform totals for v3 reviews: decided, accepted, declined, refunded, USDC paid to curators and refunded to artists, median response hours, feedback ratings, complaints.',
+      },
+      {
+        method: 'POST',
         path: '/api/v1/submissions/{id}/verify',
         description: 'Anyone. Is the accepted track on the curator playlist now? Feeds the public kept record; payment never depends on it.',
       },

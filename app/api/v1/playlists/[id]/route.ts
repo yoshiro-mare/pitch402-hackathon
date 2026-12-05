@@ -29,6 +29,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     name: playlist.name,
     curator: playlist.curator,
     curator_trust: curatorTrust,
+    // Upheld complaints about this curator's reviews pause selling; see curator_trust.complaints.
+    suspended: 'suspended' in curatorTrust ? curatorTrust.suspended : false,
     genres: playlist.genres,
     ai_policy: serializeAiPolicy(playlist.aiPolicy),
     vetting: serializeVetting(playlist),

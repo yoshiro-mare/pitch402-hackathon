@@ -5,22 +5,27 @@
  *
  * Everything a visitor counts here comes from the same API an agent reads:
  * the review price, the review slots left this cycle, the playlist's genres,
- * AI policy and vetting, and the curator's public record. If that call fails
- * the numbers read "—" rather than inventing any.
+ * AI policy and vetting, the curator's public record, and the live totals
+ * from /api/v1/stats. If a call fails the numbers read "—", or the block is
+ * hidden, rather than inventing any.
  *
  * Since v3 the artist pays for a review, not a position: one flat price, and
  * the curator is paid for a decision, accept or decline. Nothing here implies
  * that a slot number is a place on the playlist.
+ *
+ * The hero's receipt is one real submission (HeroReceipt). The comparison
+ * table cites each competitor figure to that competitor's own help page.
  */
 
 import { useEffect, useState } from 'react'
 import Image from 'next/image'
-import { FEEDBACK_RULES, KEPT_AFTER_DAYS, REVIEW_WINDOW_HOURS } from '@/config/pitch402.config'
 
-import { ACCENT, BG, DIM, GUTTER, INK, LINE, LINE_2, MAX_W, MONO, MUTED, MUTED_2, PANEL } from './theme'
-import { ListingFacts, TrustFacts, UIStyles, type CuratorTrust, type Listing } from './ui'
+import HeroReceipt from './HeroReceipt'
+import { ACCENT, BG, DIM, GUTTER, INK, LINE, LINE_2, MAX_W, MONO, MUTED, MUTED_2, PANEL, PANEL_2 } from './theme'
+import { ListingFacts, TrustFacts, UIStyles, usd, type CuratorTrust, type Listing } from './ui'
 
 const API = '/api/v1/playlists/demo'
+const STATS = '/api/v1/stats'
 const SOURCE = 'https://github.com/yoshiro-mare/pitch402-hackathon'
 
 type Inventory = {
@@ -46,8 +51,19 @@ const UNKNOWN: Inventory = {
   known: false,
 }
 
+/** GET /api/v1/stats. Only the fields the counters read. */
+type Stats = {
+  as_of: string
+  network: string
+  contract_url: string
+  reviews: { decided: number }
+  usdc: { paid_to_curators: string | number; refunded_to_artists: string | number }
+  median_response_hours: number | null
+}
+
 export default function Landing() {
   const [inv, setInv] = useState<Inventory>(UNKNOWN)
+  const [stats, setStats] = useState<Stats | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -69,6 +85,14 @@ export default function Landing() {
       .catch(() => {
         // Leave the unknown state. Counts read "—", which is true: we do not know.
       })
+    // The live counters show only a real answer. Anything else hides them.
+    fetch(STATS)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (cancelled || !d) return
+        if (typeof d.reviews?.decided === 'number' && d.usdc && typeof d.contract_url === 'string') setStats(d)
+      })
+      .catch(() => undefined)
     return () => {
       cancelled = true
     }
@@ -102,8 +126,9 @@ export default function Landing() {
           pushing every section off the right edge.
         */}
         <nav style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end', flex: '1 1 auto', minWidth: 0, gap: 'clamp(14px,3vw,28px)', font: `11px ${MONO}`, letterSpacing: '0.12em', textTransform: 'uppercase', color: MUTED }}>
-          <a className="lnk" href="#rails">The rail</a>
-          <a className="lnk" href="#reviews">Reviews</a>
+          <a className="lnk" href="#pricing">Pricing</a>
+          <a className="lnk" href="#points">Why it&rsquo;s fair</a>
+          <a className="lnk" href="#compare">Compare</a>
           <a className="lnk" href="#agents">Agents</a>
           <a className="lnk" href="/curator">Curator sign-in</a>
           <a className="btn-light" href="#portal">Open the Pitch portal</a>
@@ -126,40 +151,31 @@ export default function Landing() {
             <span>Pay for a review · x402 · Base Sepolia</span>
           </div>
           {/*
-            Three words, set one per line. The type is smaller than the two-line
-            headline it replaces because "PLAYLIST" and "PITCHING" are longer
-            than "SHELF" — at the old size the longest line overflowed the
-            column.
+            A full sentence now, not three words, so the display size is lower
+            than the old headline's: at 118px "CURATORS." alone filled a phone.
           */}
-          <h1 style={{ margin: '26px 0 0', fontSize: 'clamp(40px,8.4vw,118px)', lineHeight: 0.84, letterSpacing: '-0.055em', fontWeight: 800, textTransform: 'uppercase' }}>
-            Agentic
-            <br />
-            Playlist
-            <br />
-            Pitching
+          <h1 style={{ margin: '26px 0 0', fontSize: 'clamp(36px,5.4vw,82px)', lineHeight: 0.9, letterSpacing: '-0.05em', fontWeight: 800, textTransform: 'uppercase', maxWidth: '11em' }}>
+            Get your music heard by the right curators.
           </h1>
-          <p style={{ margin: '30px 0 0', fontSize: 'clamp(16px,1.5vw,19px)', lineHeight: 1.5, color: MUTED_2, maxWidth: '30em' }}>
-            The artist, or their agent, pays a curator for a review. The curator accepts and adds the track to their own Spotify
-            playlist, or declines with real feedback. They are paid either way. Silence refunds the artist.
+          <p style={{ margin: '28px 0 0', fontSize: 'clamp(19px,1.9vw,25px)', lineHeight: 1.3, letterSpacing: '-0.02em', fontWeight: 700, color: INK, maxWidth: '26em' }}>
+            Pay for a real answer. No answer, your money back.
           </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 36 }}>
+          <p style={{ margin: '16px 0 0', fontSize: 'clamp(15px,1.3vw,17px)', lineHeight: 1.6, color: MUTED_2, maxWidth: '34em' }}>
+            Every curator gets the same flat fee for a yes or a no, so the only way to earn is to listen. Yes puts your track on their
+            Spotify playlist. No comes with at least 20 words on why. Silence refunds USDC to your wallet, not credits.
+          </p>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 32 }}>
             <a className="btn-accent" href="#portal">
               Pitch a track{inv.reviewPrice ? ` — ${inv.reviewPrice} USDC per review` : ''}
             </a>
-            <a className="btn-ghost" href="#rails">
-              How the rail works
+            <a className="btn-ghost" href={SOURCE} target="_blank" rel="noopener noreferrer">
+              Read the source
             </a>
           </div>
         </div>
 
         <div>
-          <div style={{ position: 'relative', aspectRatio: '4/3', borderRadius: 4, overflow: 'hidden', background: PANEL }}>
-            <div style={{ position: 'absolute', inset: 0, background: 'repeating-linear-gradient(0deg,rgba(241,239,233,0.05) 0px,rgba(241,239,233,0.05) 1px,transparent 1px,transparent 22px)' }} />
-            <div style={{ position: 'absolute', inset: 0, background: `radial-gradient(90% 70% at 50% 40%,oklch(0.68 0.17 265 / 0.28) 0%,rgba(11,11,10,0) 62%)` }} />
-            <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '12% 18% 24%' }}>
-              <Image src="/pitch402-mark.png" alt="" width={553} height={575} style={{ width: '100%', height: '100%', objectFit: 'contain', filter: 'invert(1)', opacity: 0.94 }} />
-            </div>
-          </div>
+          <HeroReceipt />
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 8 }}>
             <div style={{ background: 'rgba(11,11,10,0.86)', border: `1px solid ${LINE}`, borderRadius: 3, padding: '16px 20px' }}>
               <div style={{ font: `10px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>Review slots left</div>
@@ -208,41 +224,58 @@ export default function Landing() {
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'clamp(20px,4vw,56px)', padding: '26px 0', borderTop: `1px solid ${LINE}`, borderBottom: `1px solid ${LINE}`, font: `11px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>
         <span>One flat price</span>
-        <span>Paid for a decision</span>
-        <span>Silence refunds</span>
+        <span>90% to the curator, yes or no</span>
+        <span>No answer, USDC back</span>
         <span style={{ color: INK }}>No inbox, no signup</span>
       </div>
 
-      {/* ── the rail ───────────────────────────────────────────────────── */}
-      <section id="rails" style={{ padding: 'clamp(56px,8vw,110px) 0' }}>
-        <p style={{ margin: 0, fontSize: 'clamp(24px,3.4vw,46px)', lineHeight: 1.1, letterSpacing: '-0.04em', fontWeight: 700, maxWidth: '24em' }}>
-          The new creator economy will not email thousands of pitches to A&amp;R. It will hit an endpoint
-          autonomous agents can interact with.
-        </p>
-        <p style={{ margin: '22px 0 0', fontSize: 16, lineHeight: 1.6, color: MUTED, maxWidth: '38em' }}>
-          Pitch402 is that endpoint for the one resource that still matters in music: being on the list.
-        </p>
+      {/* ── pricing ────────────────────────────────────────────────────── */}
+      <section id="pricing" style={{ padding: 'clamp(56px,8vw,110px) 0 clamp(36px,5vw,64px)' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(320px,1fr))', gap: 'clamp(28px,4vw,56px)', alignItems: 'center' }}>
+          <div>
+            <p style={{ margin: 0, fontSize: 'clamp(24px,3.4vw,46px)', lineHeight: 1.1, letterSpacing: '-0.04em', fontWeight: 700, maxWidth: '18em' }}>
+              One price per curator, set by them, fixed when you pay.
+            </p>
+            <p style={{ margin: '22px 0 0', fontSize: 16, lineHeight: 1.6, color: MUTED_2, maxWidth: '34em' }}>
+              The curator gets 90% for any decision, yes or no. 10% platform fee, visible onchain.
+            </p>
+          </div>
+          <SplitFigure price={inv.reviewPrice} />
+        </div>
+      </section>
 
-        <div style={{ marginTop: 'clamp(36px,5vw,64px)', borderTop: `1px solid ${LINE}` }}>
-          <Rail
+      {/* ── three points ───────────────────────────────────────────────── */}
+      <section id="points" style={{ paddingBottom: 'clamp(56px,8vw,110px)' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(260px,1fr))', gap: 12 }}>
+          <Point
             n="01"
-            title="One flat price"
-            body={`The curator sets one price per review${inv.reviewPrice ? `, ${inv.reviewPrice} USDC on this playlist` : ''}. It does not depend on a slot number, a position on the playlist, or how long a track stays: paying for those would be paying for placement. The amount is fixed at payment and never repriced.`}
-            figure={<PriceFigure />}
+            title="Money back, not credits."
+            body="No decision in 72 hours and the USDC goes back to your wallet. Anyone can trigger the refund onchain; it doesn’t depend on us."
           />
-          <Rail
+          <Point
             n="02"
-            title="Paid for a decision"
-            body={`The USDC waits in an onchain escrow. The curator accepts with a note, and the track is added to their own Spotify playlist, or declines with at least ${FEEDBACK_RULES.declineMinWords} words of feedback and a fit rating. Either way they are paid, so yes is never the only way to earn. No decision within ${REVIEW_WINDOW_HOURS} hours, or a pass, refunds the artist in full.`}
-            figure={<SlotFigure />}
+            title="A no you can use."
+            body="Every decline carries at least 20 words and a fit rating, and their hash is recorded onchain with the payment, so the feedback can’t be edited later."
           />
-          <Rail
+          <Point
             n="03"
-            title="Machine-readable discovery"
-            body="Every response carries the exact URL to call next, and the service describes itself to any crawling agent. No scraping, no login, no human approval."
-            figure={<DiscoveryFigure />}
+            title="See the real record."
+            body="Acceptance rate, response time, how useful artists found the feedback, and whether accepted tracks stayed on the playlist. Every payment links to its transaction."
           />
         </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(300px,1fr))', gap: 12, marginTop: 12 }}>
+          <div className="band">
+            <span style={{ font: `10px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>This playlist</span>
+            {inv.known ? <ListingFacts listing={inv.listing} /> : <span style={{ color: MUTED }}>—</span>}
+          </div>
+          <div className="band">
+            <span style={{ font: `10px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>Its curator&rsquo;s record</span>
+            {inv.trust ? <TrustFacts trust={inv.trust} /> : <span style={{ color: MUTED }}>—</span>}
+          </div>
+        </div>
+
+        {stats && <LiveCounters stats={stats} />}
       </section>
 
       {/* ── live on spotify ────────────────────────────────────────────── */}
@@ -264,50 +297,13 @@ export default function Landing() {
         </p>
       </section>
 
-      {/* ── reviews ────────────────────────────────────────────────────── */}
-      <section id="reviews" style={{ paddingBottom: 'clamp(56px,8vw,110px)' }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 24, flexWrap: 'wrap', marginBottom: 30 }}>
-          <h2 style={{ margin: 0, fontSize: 'clamp(28px,4vw,54px)', lineHeight: 1, letterSpacing: '-0.045em', fontWeight: 800, textTransform: 'uppercase' }}>What a review buys</h2>
-          <span style={{ font: `11px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>
-            {inv.known && inv.slotsRemaining !== null ? `${inv.slotsRemaining} of ${inv.slotsPerCycle} review slots left` : 'loading'}
-          </span>
+      {/* ── comparison ─────────────────────────────────────────────────── */}
+      <section id="compare" style={{ paddingBottom: 'clamp(56px,8vw,110px)' }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 24, flexWrap: 'wrap', marginBottom: 24 }}>
+          <h2 style={{ margin: 0, fontSize: 'clamp(28px,4vw,54px)', lineHeight: 1, letterSpacing: '-0.045em', fontWeight: 800, textTransform: 'uppercase' }}>How it compares</h2>
+          <span style={{ font: `11px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>From each platform&rsquo;s own help pages · as of Dec 2026</span>
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: 12 }}>
-          <Outcome
-            label="Accept"
-            title="Added to the playlist"
-            body={`A note of at least ${FEEDBACK_RULES.acceptMinWords} words, and the track goes on the curator’s own Spotify playlist. The curator is paid.`}
-            color={ACCENT}
-          />
-          <Outcome
-            label="Decline"
-            title="Feedback you can use"
-            body={`At least ${FEEDBACK_RULES.declineMinWords} words and a fit rating from ${FEEDBACK_RULES.fitMin} to ${FEEDBACK_RULES.fitMax}. The curator is paid the same as for a yes.`}
-            color={INK}
-          />
-          <Outcome
-            label="Silence or pass"
-            title="Refunded in full"
-            body={`No decision within ${REVIEW_WINDOW_HOURS} hours, or the curator passes without reviewing: every cent goes back to the wallet that paid.`}
-            color={DIM}
-          />
-        </div>
-        <p style={{ margin: '24px 0 0', fontSize: 15, lineHeight: 1.6, color: MUTED, maxWidth: '40em' }}>
-          The feedback is hashed into the payout transaction, so nobody can edit it after the curator is paid. Artists rate how
-          useful it was, and the curator&rsquo;s record shows it next to how many accepted tracks were still on the playlist{' '}
-          {KEPT_AFTER_DAYS} days later.
-        </p>
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(300px,1fr))', gap: 12, marginTop: 30 }}>
-          <div className="band">
-            <span style={{ font: `10px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>This playlist</span>
-            {inv.known ? <ListingFacts listing={inv.listing} /> : <span style={{ color: MUTED }}>—</span>}
-          </div>
-          <div className="band">
-            <span style={{ font: `10px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>Its curator&rsquo;s record</span>
-            {inv.trust ? <TrustFacts trust={inv.trust} /> : <span style={{ color: MUTED }}>—</span>}
-          </div>
-        </div>
+        <Comparison />
       </section>
 
       {/* ── agents ─────────────────────────────────────────────────────── */}
@@ -319,8 +315,20 @@ export default function Landing() {
               <br />
               does, unaided
             </h2>
-            <p style={{ margin: '24px 0 0', fontSize: 15, lineHeight: 1.6, color: MUTED, maxWidth: '32em' }}>
-              Three calls, no inbox. The price is agreed before payment, and the receipt proves what the curator decided.
+            <p style={{ margin: '24px 0 0', fontSize: 'clamp(17px,1.6vw,20px)', lineHeight: 1.4, letterSpacing: '-0.015em', fontWeight: 700, maxWidth: '24em' }}>
+              Agents can pitch for you: the same review, as an API paid over x402.
+            </p>
+            <p style={{ margin: '14px 0 0', fontSize: 15, lineHeight: 1.6, color: MUTED, maxWidth: '32em' }}>
+              Three calls, no inbox. The price is agreed before payment, and the receipt proves what the curator decided. The service
+              describes itself in{' '}
+              <a className="lnk" href="/.well-known/agent.json" style={{ textDecoration: 'underline', textDecorationColor: LINE_2, textUnderlineOffset: 3 }}>
+                agent.json
+              </a>{' '}
+              and{' '}
+              <a className="lnk" href="/llms.txt" style={{ textDecoration: 'underline', textDecorationColor: LINE_2, textUnderlineOffset: 3 }}>
+                llms.txt
+              </a>
+              .
             </p>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column' }}>
@@ -334,8 +342,8 @@ export default function Landing() {
       {/* ── cta ────────────────────────────────────────────────────────── */}
       <section style={{ position: 'relative', borderRadius: 4, overflow: 'hidden', marginBottom: 'clamp(40px,6vw,80px)', background: PANEL }}>
         <div style={{ position: 'relative', padding: 'clamp(40px,7vw,110px) clamp(24px,4vw,60px)' }}>
-          <p style={{ margin: 0, fontSize: 'clamp(26px,3.8vw,52px)', lineHeight: 1.05, letterSpacing: '-0.045em', fontWeight: 700, maxWidth: '24em' }}>
-            Once that rail exists, labels, managers, and scouts can run the same motion while they sleep and anyone can build the next layer on top of it.
+          <p style={{ margin: 0, fontSize: 'clamp(26px,3.8vw,52px)', lineHeight: 1.05, letterSpacing: '-0.045em', fontWeight: 700, maxWidth: '20em' }}>
+            A fair hearing for every track, with a refund when there isn&rsquo;t one.
           </p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 36 }}>
             <a className="btn-light" href="#portal" style={{ padding: '16px 26px', fontSize: 15, fontWeight: 700, letterSpacing: '-0.015em' }}>
@@ -366,15 +374,12 @@ export default function Landing() {
 
 /* ── pieces ───────────────────────────────────────────────────────────── */
 
-function Rail({ n, title, body, figure }: { n: string; title: string; body: string; figure: React.ReactNode }) {
+function Point({ n, title, body }: { n: string; title: string; body: string }) {
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(260px,1fr))', gap: 'clamp(18px,3vw,40px)', padding: 'clamp(26px,3vw,38px) 0', borderBottom: `1px solid ${LINE}`, alignItems: 'start' }}>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 16 }}>
-        <span style={{ font: `11px ${MONO}`, color: ACCENT }}>{n}</span>
-        <h3 style={{ margin: 0, fontSize: 'clamp(22px,2.4vw,32px)', letterSpacing: '-0.035em', fontWeight: 700 }}>{title}</h3>
-      </div>
-      <p style={{ margin: 0, fontSize: 15, lineHeight: 1.6, color: MUTED_2 }}>{body}</p>
-      {figure}
+    <div className="band" style={{ gap: 12, padding: 'clamp(20px,2.4vw,28px)' }}>
+      <span style={{ font: `11px ${MONO}`, color: ACCENT, letterSpacing: '0.12em' }}>{n}</span>
+      <b style={{ fontSize: 'clamp(20px,2vw,26px)', fontWeight: 800, letterSpacing: '-0.035em', lineHeight: 1.1 }}>{title}</b>
+      <span style={{ fontSize: 15, lineHeight: 1.6, color: MUTED_2 }}>{body}</span>
     </div>
   )
 }
@@ -391,61 +396,159 @@ function Step({ n, title, body, last }: { n: string; title: string; body: string
   )
 }
 
-function Outcome({ label, title, body, color }: { label: string; title: string; body: string; color: string }) {
+/**
+ * Where one review's money goes: 90 to the curator for any decision, 10 to the
+ * platform. The example uses this playlist's live price when it is known.
+ */
+function SplitFigure({ price }: { price: string | null }) {
+  const p = price === null ? null : Number(price)
   return (
-    <div className="band">
-      <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        <span style={{ width: 14, height: 14, borderRadius: 2, background: color, border: `1px solid ${LINE_2}` }} />
-        <span style={{ font: `10px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>{label}</span>
-      </span>
-      <b style={{ fontSize: 20, fontWeight: 800, letterSpacing: '-0.03em' }}>{title}</b>
-      <span style={{ fontSize: 14, lineHeight: 1.6, color: MUTED_2 }}>{body}</span>
+    <div style={{ background: PANEL, border: `1px solid ${LINE}`, borderRadius: 3, padding: 'clamp(20px,2.4vw,28px)' }}>
+      <div style={{ font: `10px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>
+        One review{p !== null && Number.isFinite(p) ? ` · ${price} USDC on this playlist` : ''}
+      </div>
+      <div style={{ display: 'flex', height: 46, marginTop: 16, borderRadius: 2, overflow: 'hidden', gap: 2 }}>
+        <div style={{ flex: 90, background: ACCENT, display: 'flex', alignItems: 'center', padding: '0 14px', font: `12px ${MONO}`, color: '#FFFFFF' }}>90%</div>
+        <div style={{ flex: 10, background: PANEL_2, border: `1px solid ${LINE_2}`, display: 'flex', alignItems: 'center', justifyContent: 'center', font: `11px ${MONO}`, color: MUTED }}>10</div>
+      </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginTop: 12, font: `11px ${MONO}`, lineHeight: 1.6, color: MUTED }}>
+        <span>
+          <span style={{ color: INK }}>Curator{p !== null && Number.isFinite(p) ? ` · ${usd(p * 0.9)}` : ''}</span> · accept or decline
+        </span>
+        <span>Fee{p !== null && Number.isFinite(p) ? ` · ${usd(p * 0.1)}` : ''} · fixed onchain</span>
+      </div>
+      <div style={{ marginTop: 14, paddingTop: 12, borderTop: `1px solid ${LINE}`, font: `11px ${MONO}`, lineHeight: 1.6, color: MUTED }}>
+        No decision in 72 hours, or a pass: <span style={{ color: INK }}>100% back to the paying wallet</span>, no fee.
+      </div>
     </div>
   )
 }
 
-/** Equal bars: every review on a playlist costs the same, whatever its slot. */
-function PriceFigure() {
+/** Totals from the escrow's own record. Shown only when /api/v1/stats answers. */
+function LiveCounters({ stats }: { stats: Stats }) {
+  const tiles: { label: string; value: string; unit?: string }[] = [
+    { label: 'Reviews decided', value: String(stats.reviews.decided) },
+    { label: 'Paid to curators', value: usd(stats.usdc.paid_to_curators), unit: 'USDC' },
+    { label: 'Refunded to artists', value: usd(stats.usdc.refunded_to_artists), unit: 'USDC' },
+    { label: 'Median response', value: stats.median_response_hours === null ? '—' : String(stats.median_response_hours), unit: stats.median_response_hours === null ? undefined : 'hours' },
+  ]
   return (
-    <div style={{ position: 'relative', aspectRatio: '16/10', borderRadius: 3, overflow: 'hidden', background: PANEL }}>
-      <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'flex-end', gap: '3%', padding: '16% 9%' }}>
-        {Array.from({ length: 10 }, (_, i) => (
-          <div key={i} style={{ flex: 1, height: '52%', background: i === 0 ? ACCENT : '#2E2C28', borderRadius: 1 }} />
+    <div style={{ marginTop: 28 }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 16, flexWrap: 'wrap', marginBottom: 12, font: `11px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span className="live-dot" />
+          Live on Base Sepolia testnet
+        </span>
+        <span style={{ color: DIM }}>
+          as of {new Date(stats.as_of).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+        </span>
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(200px,1fr))', gap: 8 }}>
+        {tiles.map((t) => (
+          <div key={t.label} style={{ background: PANEL, border: `1px solid ${LINE}`, borderRadius: 3, padding: '16px 20px' }}>
+            <div style={{ font: `10px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>{t.label}</div>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 10 }}>
+              <span style={{ fontSize: 'clamp(30px,3vw,40px)', fontWeight: 800, letterSpacing: '-0.05em', lineHeight: 0.9 }}>{t.value}</span>
+              {t.unit && <span style={{ font: `11px ${MONO}`, color: MUTED }}>{t.unit}</span>}
+            </div>
+            <a className="lnk" href={stats.contract_url} target="_blank" rel="noopener noreferrer" style={{ display: 'inline-block', marginTop: 12, font: `10px ${MONO}`, letterSpacing: '0.1em', textTransform: 'uppercase', color: DIM }}>
+              contract on Basescan ↗
+            </a>
+          </div>
         ))}
       </div>
-      <div style={{ position: 'absolute', left: '9%', right: '9%', bottom: '16%', height: 1, background: '#3A3833' }} />
     </div>
   )
 }
 
-/** One review lighting up in a row of empties: a decision made. */
-function SlotFigure() {
+/* ── comparison ───────────────────────────────────────────────────────── */
+
+// Each figure below was checked against the page it links to on 2026-12-05.
+const SRC = {
+  shCredits: { href: 'https://www.submithub.com/help/QPHgFWDSCm82W7vLJ', title: 'SubmitHub · Standard vs premium credits' },
+  shRefund: { href: 'https://www.submithub.com/help/exLp3hcQpJk5nrMLN', title: 'SubmitHub · Can I get a refund if I don’t like the response?' },
+  grIntro: { href: 'https://help.groover.co/en/articles/2950583-groover-in-a-few-words', title: 'Groover · Groover in a few words' },
+  grFeedback: { href: 'https://help.groover.co/en/articles/2975304-are-there-any-rules-for-giving-feedback', title: 'Groover · Rules for giving feedback' },
+} as const
+
+type Cell = { text: string; src?: keyof typeof SRC }
+
+/*
+  Do not claim Pitch402 takes a smaller cut than SubmitHub: SubmitHub does not
+  publish its curators' share, so the row says exactly that.
+*/
+const ROWS: { label: string; submithub: Cell; groover: Cell; pitch402: string }[] = [
+  // SubmitHub does not publish what a curator earns per credit, so no source link and no number.
+  { label: 'Curator’s share', submithub: { text: 'not published' }, groover: { text: 'about 50% (€1 of a €2 pitch)', src: 'grIntro' }, pitch402: '90%, fixed onchain' },
+  { label: 'If nobody answers', submithub: { text: 'credits back', src: 'shRefund' }, groover: { text: 'credits back', src: 'grIntro' }, pitch402: 'USDC back to your wallet; anyone can trigger it onchain' },
+  { label: 'Minimum feedback on a no', submithub: { text: '20 words', src: 'shCredits' }, groover: { text: '15 words', src: 'grFeedback' }, pitch402: '20 words + a 1–5 fit rating' },
+  { label: 'Reply window', submithub: { text: '72 hours', src: 'shCredits' }, groover: { text: '7 days', src: 'grIntro' }, pitch402: '72 hours, enforced by the contract' },
+  { label: 'Proof the feedback wasn’t edited', submithub: { text: 'the platform’s word' }, groover: { text: 'the platform’s word' }, pitch402: 'hash in the payout transaction' },
+]
+
+function Comparison() {
+  const th: React.CSSProperties = { textAlign: 'left', padding: '14px 16px', font: `10px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED, fontWeight: 400, borderBottom: `1px solid ${LINE_2}` }
+  const td: React.CSSProperties = { padding: '14px 16px', borderBottom: `1px solid ${LINE}`, verticalAlign: 'top', fontSize: 14, lineHeight: 1.45 }
   return (
-    <div style={{ position: 'relative', aspectRatio: '16/10', borderRadius: 3, overflow: 'hidden', background: PANEL }}>
-      <div style={{ position: 'absolute', left: '8%', right: '8%', bottom: '26%', height: 2, background: LINE_2 }} />
-      <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'flex-end', gap: '2.4%', padding: '0 8% 26%' }}>
-        {Array.from({ length: 8 }, (_, i) =>
-          i === 3 ? (
-            <div key={i} style={{ flex: 1, height: '78%', background: ACCENT, borderRadius: 2, boxShadow: `0 0 26px 2px oklch(0.68 0.17 265 / 0.4)` }} />
-          ) : (
-            <div key={i} style={{ flex: 1, height: '58%', background: '#1C1A18', border: '1px solid #2E2C28', borderRadius: 2 }} />
-          ),
-        )}
+    <>
+      <div style={{ overflowX: 'auto', border: `1px solid ${LINE}`, borderRadius: 3, background: PANEL }}>
+        <table style={{ width: '100%', minWidth: 680, borderCollapse: 'collapse' }}>
+          <thead>
+            <tr>
+              <th style={{ ...th, width: '24%' }} scope="col">
+                <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)' }}>Question</span>
+              </th>
+              <th style={th} scope="col">SubmitHub</th>
+              <th style={th} scope="col">Groover</th>
+              <th style={{ ...th, color: INK, background: 'oklch(0.68 0.17 265 / 0.08)' }} scope="col">Pitch402</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ROWS.map((r) => (
+              <tr key={r.label}>
+                <th scope="row" style={{ ...td, textAlign: 'left', fontWeight: 700, letterSpacing: '-0.01em' }}>{r.label}</th>
+                <CompetitorCell c={r.submithub} style={td} />
+                <CompetitorCell c={r.groover} style={td} />
+                <td style={{ ...td, color: INK, fontWeight: 600, background: 'oklch(0.68 0.17 265 / 0.08)' }}>{r.pitch402}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
-    </div>
+      <p style={{ margin: '14px 0 0', font: `11px ${MONO}`, lineHeight: 1.8, color: MUTED }}>
+        Sources, as of Dec 2026:{' '}
+        {Object.values(SRC).map((s, i) => (
+          <span key={s.href}>
+            {i > 0 && ' · '}
+            <a className="lnk" href={s.href} target="_blank" rel="noopener noreferrer" style={{ color: MUTED_2, textDecoration: 'underline', textDecorationColor: LINE_2, textUnderlineOffset: 3 }}>
+              {s.title}
+            </a>
+          </span>
+        ))}
+        . Pitch402 figures are what the PitchEscrow contract on Base Sepolia enforces.
+      </p>
+    </>
   )
 }
 
-/** A scan line sweeping a ruled field: agent.json and llms.txt being read. */
-function DiscoveryFigure() {
+function CompetitorCell({ c, style }: { c: Cell; style: React.CSSProperties }) {
+  const s = c.src ? SRC[c.src] : null
   return (
-    <div style={{ position: 'relative', aspectRatio: '16/10', borderRadius: 3, overflow: 'hidden', background: PANEL }}>
-      <div style={{ position: 'absolute', inset: 0, background: 'repeating-linear-gradient(101deg,rgba(241,239,233,0.42) 0px,rgba(241,239,233,0.42) 1px,transparent 1px,transparent 13px)' }} />
-      <div style={{ position: 'absolute', inset: 0, background: 'repeating-linear-gradient(101deg,rgba(241,239,233,0.14) 0px,rgba(241,239,233,0.14) 1px,transparent 1px,transparent 5px)' }} />
-      <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(120% 90% at 100% 50%,rgba(11,11,10,0) 0%,rgba(11,11,10,0.55) 42%,rgba(11,11,10,0.97) 78%)' }} />
-      <div style={{ position: 'absolute', left: 0, right: 0, top: '50%', height: 2, background: ACCENT, boxShadow: `0 0 22px 3px oklch(0.68 0.17 265 / 0.45)` }} />
-      <div style={{ position: 'absolute', right: 18, bottom: 14, font: `10px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>agent.json · llms.txt</div>
-    </div>
+    <td style={{ ...style, color: MUTED_2 }}>
+      {c.text}
+      {s && (
+        <a
+          className="lnk"
+          href={s.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={s.title}
+          style={{ display: 'block', marginTop: 4, font: `10px ${MONO}`, letterSpacing: '0.08em', textTransform: 'uppercase', color: DIM }}
+        >
+          source ↗ · Dec 2026
+        </a>
+      )}
+    </td>
   )
 }
 
@@ -457,7 +560,7 @@ const CSS = `
 a { color: ${INK}; text-decoration: none; }
 ::selection { background: ${INK}; color: ${BG}; }
 
-.lnk:hover { color: ${ACCENT}; }
+.lnk:hover { color: ${ACCENT} !important; }
 
 .btn-light, .btn-accent, .btn-ghost {
   display: inline-flex; align-items: center; gap: 10px;
@@ -478,6 +581,11 @@ a { color: ${INK}; text-decoration: none; }
 .band { display: flex; flex-direction: column; gap: 10px; padding: 20px;
   border: 1px solid ${LINE_2}; border-radius: 3px; background: ${PANEL};
   transition: border-color .15s ease, transform .12s ease; }
+
+.live-dot { width: 7px; height: 7px; border-radius: 7px; background: oklch(0.75 0.16 145);
+  box-shadow: 0 0 0 0 oklch(0.75 0.16 145 / 0.6); animation: live-pulse 2.4s ease-out infinite; }
+@keyframes live-pulse { 0% { box-shadow: 0 0 0 0 oklch(0.75 0.16 145 / 0.55); } 70%, 100% { box-shadow: 0 0 0 7px oklch(0.75 0.16 145 / 0); } }
+@media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
 
 html { scroll-behavior: smooth; }
 `

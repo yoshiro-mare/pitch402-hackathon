@@ -239,8 +239,39 @@ export type CuratorTrust = {
   average_feedback_usefulness?: number | null
   kept_share?: number | null
   refunded_usdc?: string
+  /**
+   * Complaints from paying wallets about a review's quality. Playlists and
+   * quotes serve filed/upheld; /curator/me adds the rest.
+   */
+  complaints?: TrustComplaints
   note: string
   profile_url?: string
+}
+
+export type TrustComplaints = {
+  filed: number
+  upheld: number
+  open?: number
+  upheld_last_90_days?: number
+  suspended?: boolean
+  suspend_at?: number
+}
+
+/** A complaint's state, as a dot and a word. Upheld means the artist was refunded. */
+const COMPLAINT_TONE: Record<string, { label: string; color: string }> = {
+  open: { label: 'Complaint · under review', color: WARN },
+  upheld: { label: 'Complaint upheld · refunded', color: BAD },
+  dismissed: { label: 'Complaint dismissed', color: MUTED_2 },
+}
+
+export function ComplaintPill({ status }: { status: string }) {
+  const s = COMPLAINT_TONE[status] ?? { label: `Complaint · ${status}`, color: MUTED }
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, font: `10px ${MONO}`, letterSpacing: '0.12em', textTransform: 'uppercase', color: s.color, whiteSpace: 'nowrap' }}>
+      <span style={{ width: 7, height: 7, borderRadius: 1, border: `1px solid ${s.color}`, background: status === 'dismissed' ? 'transparent' : s.color }} />
+      {s.label}
+    </span>
+  )
 }
 
 /** What a playlist says about itself before anyone pays: genres, AI rule, vetting. */
@@ -325,6 +356,14 @@ export function TrustFacts({ trust }: { trust: CuratorTrust }) {
           <span>
             Kept <span style={{ color: INK }}>{pct(trust.kept_share)}</span>
           </span>
+          {trust.complaints && (
+            <span>
+              Complaints upheld{' '}
+              <span style={{ color: trust.complaints.upheld > 0 ? BAD : INK }}>
+                {trust.complaints.upheld} of {trust.complaints.filed}
+              </span>
+            </span>
+          )}
         </div>
       )}
       <p style={{ margin: '8px 0 0', font: `11px ${MONO}`, lineHeight: 1.6, color: MUTED }}>

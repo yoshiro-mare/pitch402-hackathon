@@ -2,6 +2,33 @@
 
 Written for: judges and reviewers of the Pitch402 submission.
 
+## Trust for artists: bad-review complaints, a copy-paste guard, public stats, and the new landing
+
+Decided with the project owner on 2026-12-05, after researching how SubmitHub and Groover accept
+curators and handle bad reviews (sources linked on the landing page):
+
+| Decision | Chosen | Why |
+|---|---|---|
+| Curator vetting | **Labels only** (unchanged): ownership proven by Spotify connect, followers against a 100 minimum, both shown; no gate | SubmitHub (1,000+ followers) and Groover (1,000+ likes, 20+ tracks, refuses over half) gate entry. With few curators on testnet, a gate would empty the marketplace; showing the facts lets artists and agents filter (`?vetted=1`) |
+| Bad reviews | **Block before payment, plus signed complaints** | Word counts stop the empty "no"; they do not stop a template or a review of the wrong song. Both competitors handle this by hand and refund credits. We refuse copies automatically and refund upheld complaints in USDC, onchain |
+| Contract | **No change** | Holding every payout through a complaint window would make every curator wait 7 days. Upheld refunds come from Pitch402's 10%; a v4 challenge window is the trustless version, deferred |
+| Landing copy | Pitch402's version, with a real receipt in the hero and a sourced comparison | Refund on no reply is not unique (both competitors refund credits). What is: cash not credits, a refund nobody can block, 90% to the curator, and feedback provable onchain |
+
+| Change | Why |
+|---|---|
+| **Copy-paste guard.** A decision whose text is ≥ 0.8 similar (Jaccard, word 3-grams) to feedback the same curator gave before, on any of their playlists, is refused with `400 duplicate_feedback`, before the escrow call. Only texts of 20+ words are compared | The artist pays for a review of their track. Refusing before payment means no refund is ever needed for the most common bad review |
+| **Complaints.** `POST /api/v1/submissions/:id/complain` by the paying wallet, signed, once, within 7 days of the decision. Reasons: `copy_paste`, `did_not_listen`, `off_topic`, `abusive`. Disagreeing with a decision is explicitly not a reason | Same no-login, signed-by-the-payer model as rating, so an agent can do it. Excluding "I disagree" keeps the product a review, not a refund-if-no |
+| **Rulings.** `POST /api/v1/submissions/:id/complaint/resolve`, operator only. Upholding requires `refund_tx`, checked on Base Sepolia to move at least the price in USDC to the payer, before it is recorded | An upheld complaint is never just a database flag: the refund is on the chain |
+| **Suspension.** 3 upheld complaints in 90 days: playlist detail serves `suspended: true` and buys answer `403 curator_suspended` before the 402 | A curator who keeps doing bad reviews stops being paid for them, and no artist is charged on the way |
+| **Curator record.** `complaints {filed, upheld, dismissed, open, upheld_last_90_days, suspended}` in `curator_trust`, the public profile and `/curator/me` | Artists see complaints before paying; curators see what artists see |
+| **`GET /api/v1/stats`**: v3 reviews decided, accepted, declined, cancelled, expired; USDC paid to curators (after the fee), fees, refunded (escrow plus upheld complaints), held; median response hours; ratings; complaints | The landing's numbers come from the API, not from copy. v2 rows are left out so "paid either way" is not blurred by pay-on-placement history |
+| **Migration `006_complaints.sql`**: a `complaint` jsonb column on `spots` with a check on reason and status | One complaint per submission, stored with it. Reads work before the migration runs (no complaint); filing needs it |
+| Agent docs (`llms.txt`, `skill.md`, `agent.json`), [docs/REVIEWS.md](docs/REVIEWS.md#bad-reviews-complaints), [docs/TRUST.md](docs/TRUST.md) | Agents learn the complain flow and the stats endpoint from the same places as the rest |
+| **Landing rewritten** ([app/Landing.tsx](app/Landing.tsx)): the owner's hero line, then "Pay for a real answer. No answer, your money back."; a real receipt in the hero ([app/HeroReceipt.tsx](app/HeroReceipt.tsx), the live accept `rcpt_1649…`, which recomputes keccak256 of the preimage in the browser and shows ✓ only if it matches); the 90/10 split bar; three points (money back not credits, a no you can use, the real record); live counters from `/api/v1/stats` | Claims on the page are backed by the API or the chain, not by copy |
+| **Comparison table, every competitor figure linked to the page that states it** (checked 2026-12-05): SubmitHub 20 words, 72 hours, credits back ([premium credits](https://www.submithub.com/help/QPHgFWDSCm82W7vLJ), [refunds](https://www.submithub.com/help/exLp3hcQpJk5nrMLN)); Groover €1 per feedback of a 2-Grooviz pitch, 7 days, Grooviz back ([Groover in a few words](https://help.groover.co/en/articles/2950583-groover-in-a-few-words)), 15 words ([feedback rules](https://help.groover.co/en/articles/2975304-are-there-any-rules-for-giving-feedback)). SubmitHub's curator share shows "not published", with no number. A row claiming neither competitor has an API was removed | The first draft cited pages by title and two figures did not match their page. A comparison is only worth showing if each cell survives a click |
+| **Complaint UI**: "Report this review" on the receipt, only for the paying wallet, with the reasons, the "disagreeing is not a reason" warning and the ruling once made; complaint pills, counts and a suspension banner on `/curator`; the Pitch portal turns paying off for a suspended curator; `duplicate_feedback` shows inline and keeps the curator's text | Everything the API added is usable without curl |
+| Tests: duplicate detection and complaint signatures in `test:feedback`; complaint counts, the 90-day suspension rule and platform stats in `test:trust`; endpoint refusals in `test:api`. The file/rule cycle was also run once against Base Sepolia: a stranger's signature, a wrong reason and an 8-day-old decision refused; a refund tx that pays the escrow instead of the payer, or one atomic unit short, refused; a real USDC transfer to the payer upheld | Pure rules are unit-tested; the API suite checks a stranger's signature is refused on a real decided review, writing nothing |
+
 ## v3 end to end on production, and the agent can rate
 
 The first full v3 run on <https://pitch402-hackathon.vercel.app> (2026-12-05), submission

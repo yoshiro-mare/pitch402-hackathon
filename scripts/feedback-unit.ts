@@ -5,7 +5,7 @@
  *   npm run test:feedback
  */
 export {}
-const { parseDecision, feedbackHash, feedbackPreimage, wordCount, ratingMessage } = await import('@/lib/feedback')
+const { parseDecision, feedbackHash, feedbackPreimage, wordCount, ratingMessage, similarity, findNearDuplicate, complaintMessage, isComplaintReason } = await import('@/lib/feedback')
 const { keccak256, toBytes, recoverMessageAddress } = await import('viem')
 const { privateKeyToAccount, generatePrivateKey } = await import('viem/accounts')
 
@@ -53,6 +53,32 @@ const sig = await account.signMessage({ message: msg })
 check('a personal_sign of the message recovers the paying wallet', (await recoverMessageAddress({ message: msg, signature: sig })) === account.address)
 check('the same signature does not verify a different score',
   (await recoverMessageAddress({ message: ratingMessage('rcpt_abc', 5), signature: sig })) !== account.address)
+
+// Copy-paste guard.
+const template = 'Thanks for sending this. The production is solid but the track does not fit the mood of this playlist right now, so I am passing. Keep going and send me your next release.'
+check('identical text is similarity 1', similarity(template, template) === 1)
+check('case and punctuation do not hide a copy', similarity(template, template.toUpperCase().replace(/[.,]/g, ' ')) === 1)
+check('the template with the track name swapped in is a near-duplicate',
+  findNearDuplicate(template.replace('this. The', 'Nightfall. The'), [{ id: 'a', text: template }])?.id === 'a')
+check('genuinely different feedback is not a duplicate', findNearDuplicate(twenty + ' The mix is muddy in the low mids too.', [{ id: 'a', text: template }]) === null)
+check('two different reviews of a similar track are not duplicates',
+  findNearDuplicate('The drums are great but the vocal is buried under the synth pad and the chorus does not lift, so it would sit oddly between the tracks I already have here.',
+    [{ id: 'a', text: 'The vocal is clear and the chorus lifts well, but the drums sound thin next to the other tracks and the intro runs too long for this playlist audience.' }]) === null)
+check('short notes are never compared (saying "Love it, added" twice is fine)',
+  findNearDuplicate('Love it, added today.', [{ id: 'a', text: 'Love it, added today.' }]) === null)
+check('the closest earlier text is reported',
+  findNearDuplicate(template, [{ id: 'far', text: twenty }, { id: 'near', text: template }])?.id === 'near')
+
+// Complaints.
+check('the complaint message names the submission and the reason',
+  complaintMessage('rcpt_abc', 'copy_paste') === 'Pitch402: I report the review on submission rcpt_abc: copy_paste.')
+check('the four reasons are accepted', ['copy_paste', 'did_not_listen', 'off_topic', 'abusive'].every(isComplaintReason))
+check('"I disagree" is not a reason', !isComplaintReason('disagree') && !isComplaintReason(undefined))
+const csig = await account.signMessage({ message: complaintMessage('rcpt_abc', 'copy_paste') })
+check('a complaint signature does not verify another reason',
+  (await recoverMessageAddress({ message: complaintMessage('rcpt_abc', 'abusive'), signature: csig })) !== account.address)
+check('a rating signature cannot be replayed as a complaint',
+  (await recoverMessageAddress({ message: complaintMessage('rcpt_abc', 'copy_paste'), signature: sig })) !== account.address)
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) failed.`}`)
 process.exit(failures === 0 ? 0 : 1)

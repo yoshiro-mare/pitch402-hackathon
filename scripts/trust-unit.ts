@@ -7,7 +7,8 @@ export {}
 process.env.SUPABASE_URL = ''
 process.env.SUPABASE_SERVICE_ROLE_KEY = ''
 
-const { computeTrust } = await import('@/lib/trust')
+const { computeTrust, complaintStats } = await import('@/lib/trust')
+const { computeStats } = await import('@/lib/stats')
 type Receipt = Parameters<typeof computeTrust>[0][number]
 
 let failures = 0
@@ -97,6 +98,35 @@ check('v3: a track added 2 days ago is still being watched', v.kept.still_watchi
 const few = computeTrust(v3rows.slice(0, 3))
 check('v3: under 5 ratings, no feedback average', few.feedback.average_usefulness === null && few.feedback.rated === 3, few.feedback)
 check('v3: under 5 finished watches, no kept share', few.kept.kept_share === null, few.kept)
+
+// Complaints and suspension.
+const DAY_MS = 86_400_000
+const nowC = Date.parse('2026-12-20T00:00:00Z')
+const complained = (status: 'open' | 'upheld' | 'dismissed', resolvedDaysAgo: number | null) =>
+  ({ ...v3('declined'), complaint: { reason: 'copy_paste', details: null, filedAt: new Date(nowC - 10 * DAY_MS).toISOString(), signature: '0x', status,
+    resolvedAt: resolvedDaysAgo === null ? null : new Date(nowC - resolvedDaysAgo * DAY_MS).toISOString(), resolutionNote: null, refundTx: null } }) as unknown as Receipt
+const two = complaintStats([complained('upheld', 5), complained('upheld', 30), complained('dismissed', 3), complained('open', null), v3('accepted')], nowC)
+check('complaints: filed, upheld, dismissed and open are counted', two.filed === 4 && two.upheld === 2 && two.dismissed === 1 && two.open === 1, two)
+check('complaints: 2 upheld in 90 days does not suspend', !two.suspended && two.upheld_last_90_days === 2, two)
+const three = complaintStats([complained('upheld', 5), complained('upheld', 30), complained('upheld', 89)], nowC)
+check('complaints: 3 upheld in 90 days suspends', three.suspended && three.suspend_at === 3, three)
+const aged = complaintStats([complained('upheld', 5), complained('upheld', 30), complained('upheld', 120)], nowC)
+check('complaints: an upheld complaint older than 90 days stops counting toward suspension', !aged.suspended && aged.upheld === 3 && aged.upheld_last_90_days === 2, aged)
+check('complaints: open and dismissed never suspend', !complaintStats([complained('open', null), complained('dismissed', 1), complained('dismissed', 2), complained('dismissed', 3)], nowC).suspended)
+check('complaints are part of the curator record', computeTrust([complained('upheld', 5)], nowC).complaints.upheld === 1)
+
+// Platform stats (lib/stats.ts): v3 only.
+const statRows = [
+  ...v3rows.map((r) => (r.status === 'expired' ? ({ ...r, addedAt: '2026-12-06T10:00:00Z' } as Receipt) : r)),
+  { ...sub('placed', 1), addedAt: '2026-12-04T10:00:00Z' } as Receipt,
+  { ...sub('expired', 72), addedAt: '2026-12-04T10:00:00Z' } as Receipt,
+  { ...v3('declined'), complaint: { status: 'upheld', resolvedAt: new Date(nowC).toISOString() } } as unknown as Receipt,
+]
+const st = computeStats(statRows, nowC)
+check('stats: v2 placements and v2 expiries are left out', st.reviews.decided === 11 && st.reviews.accepted === 6 && st.reviews.declined === 5 && st.reviews.expired === 1, st.reviews)
+check('stats: curators get 90% of decided reviews (11 USDC gross → 9.9)', st.usdc.paid_to_curators === '9.9' && st.usdc.platform_fees === '1.1', st.usdc)
+check('stats: refunds = escrow refunds + upheld complaints (2 + 1)', st.usdc.refunded_to_artists === '3' && st.usdc.refunded_for_complaints === '1', st.usdc)
+check('stats: complaints counted', st.complaints.filed === 1 && st.complaints.upheld === 1, st.complaints)
 
 console.log(`\n${failures === 0 ? 'All checks passed.' : `${failures} check(s) failed.`}`)
 process.exit(failures === 0 ? 0 : 1)

@@ -1,6 +1,7 @@
 import { type NextRequest } from 'next/server'
 import { baseUrl } from '@/lib/http'
 import {
+  COMPLAINTS,
   CYCLE_DAYS,
   DEFAULT_REVIEW_PRICE,
   FEEDBACK_RULES,
@@ -146,6 +147,22 @@ POST ${base}/api/v1/submissions/{id}/rate
 
 Ratings feed every curator's public record, so other artists know whose
 feedback is worth paying for.
+
+### Report a bad review
+
+If the feedback is copy-pasted, shows the curator did not listen, is about
+another track, or is abusive, the paying wallet can report it once, within
+${COMPLAINTS.windowDays} days of the decision. A "no" you disagree with is not a valid
+complaint: you paid for an honest answer, not a yes. Sign
+\`decision.complain.message\` (with \`<reason>\` filled in) and send:
+
+\`\`\`
+POST ${base}/api/v1/submissions/{id}/complain
+{"reason": "copy_paste", "details": "optional, what is wrong", "signature": "0x…"}
+\`\`\`
+
+Pitch402 rules on it. Upheld: the price comes back to the paying wallet from
+Pitch402's fee revenue, onchain, and the complaint goes on the curator's record.
 
 Your refund does not depend on Pitch402: after the deadline anyone can call
 \`refund(review_id)\` on the escrow contract.

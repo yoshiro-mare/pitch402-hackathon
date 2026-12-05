@@ -37,6 +37,8 @@ A review is counted if its payment settled. v1 paid placements (`legacy`, before
 | `money.paid_to_curator` | USDC paid out for decisions, gross before the fee: every v3 accept and decline, plus v2 verified placements. `released` is the v2 name for the same figure |
 | `money.refunded` | USDC returned in full to paying wallets: cancellations, expiries and v2 rejections |
 | `money.held_in_escrow` | USDC in reviews still pending |
+| `complaints.filed` / `upheld` / `dismissed` / `open` | Complaints from paying wallets about a review's quality, and Pitch402's ruling. See [REVIEWS.md](REVIEWS.md#bad-reviews-complaints) |
+| `complaints.upheld_last_90_days`, `suspended` | Upheld complaints resolved in the last 90 days; 3 or more suspend selling |
 
 `paid_to_curator + refunded + held_in_escrow = reviewed`, always.
 
@@ -49,6 +51,8 @@ Never shown: stream counts, saves or royalties. The Spotify Web API reports none
 | `GET /api/v1/curators/{id}` | Public. `{id}` is the curator account id (`cur_…`) or wallet. Full stats, playlists, the 25 most recent counted reviews (each with its fit rating, artist rating, `review_id`, escrow links and submission URL), and a `verify` block |
 | `GET /api/v1/playlists/{id}` and `…/quote` | `curator_trust`: label, counts, rates (or `null`), feedback average, kept share, refunded USDC, a note and `profile_url`. A playlist with no curator account shows `label: "unclaimed"` |
 | `GET /api/v1/curator/me` and `/curator` | `public_trust`: the curator sees exactly what artists see |
+| `GET /api/v1/playlists/{id}` | `suspended`: `true` while the curator's selling is paused by upheld complaints |
+| `GET /api/v1/stats` | Platform totals over v3 reviews: decided, accepted, declined, cancelled, expired, in progress; USDC paid to curators (after the fee), platform fees, refunded to artists (escrow refunds plus upheld complaints), held; median response hours; feedback ratings; complaints. The landing page's counters read this |
 
 ## Checking it onchain
 
@@ -82,6 +86,8 @@ from step 1 test runs, which used the in-memory store and never had a database r
 - **Response time, ratings and the kept check are not onchain.** They come from Pitch402's records, linked
   per review to their transactions. Ratings are signed by the paying wallet, so they cannot be invented
   for a review that was not paid, but they are stored offchain.
+- **Complaint rulings are a judgment by the operator**, not a contract rule. Every upheld one carries the
+  refund transaction, so the money side is checkable; the reasoning is in `resolution_note`.
 - **The kept check is daily**, so a track removed and put back within a day can go unnoticed.
 - **Computed per request from the 500 most recent submissions.** Plenty at testnet scale; it would move
   to a materialized view before mainnet.

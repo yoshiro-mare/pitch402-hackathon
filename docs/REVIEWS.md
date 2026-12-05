@@ -69,6 +69,13 @@ with a message saying what is missing, and the curator is not paid.
 
 A word is any whitespace-separated token with a letter or digit in it, so "— !" does not count.
 
+**No copy-paste.** A decision whose text nearly repeats feedback the same curator already gave, on any of
+their playlists, is refused with `400 duplicate_feedback` before any money moves, naming the earlier
+submission and the similarity. Similarity is the Jaccard index of word 3-grams (case and punctuation
+ignored); the threshold is 0.8 (`DUPLICATE_FEEDBACK`). Only texts of 20 words or more are compared, so
+"Love it, added" can be said twice. This catches a template with the track name swapped in; a template
+reworded enough to pass is what complaints are for.
+
 ## The artist's rating
 
 After a decision, the wallet that paid can rate how useful the feedback was, once, from 1 (useless) to
@@ -88,6 +95,51 @@ Pitch402: I rate the feedback on submission {id} as {usefulness} out of 5.
 by the paying wallet. Smart-contract wallets work too (ERC-1271 and ERC-6492 are checked). The message
 to sign is served in the submission's `decision.rate.message`. No login is needed, so an agent wallet can
 rate on its own.
+
+## Bad reviews: complaints
+
+Word counts and the copy-paste guard catch the empty review. They cannot catch a review that is long and
+unique but shows the curator did not listen. For that, the paying wallet can complain, once, within 7
+days of the decision:
+
+```
+POST /api/v1/submissions/:id/complain
+{ "reason": "copy_paste", "details": "optional, up to 500 characters", "signature": "0x…" }
+```
+
+| `reason` | Meaning |
+|---|---|
+| `copy_paste` | Copy-pasted or template feedback |
+| `did_not_listen` | The feedback shows they did not listen (wrong genre, wrong instruments, wrong length) |
+| `off_topic` | Incoherent, or about another track |
+| `abusive` | Abusive or offensive |
+
+**Disagreeing with a decision is not a reason.** The artist paid for an honest answer, not a yes. A
+decline with real reasons is the product working.
+
+The signature is a `personal_sign` of `Pitch402: I report the review on submission {id}: {reason}.` by the
+paying wallet; `decision.complain` serves the reasons, the message, and when the window ends. Errors:
+`invalid_reason`, `not_the_payer`, `already_complained`, `complaint_window_closed`.
+
+**The ruling.** Pitch402's operator reads the feedback against the track and rules
+(`POST /api/v1/submissions/:id/complaint/resolve`, operator token only; a curator never rules on their own
+review):
+
+- **Dismissed**: a note says why; nothing else changes.
+- **Upheld**: Pitch402 first refunds the full price to the paying wallet **from its own fee revenue**, then
+  records the ruling with that transaction. The server checks onchain that the transaction moved at least
+  the price in USDC to the payer before it accepts it. The curator keeps the escrow payout, which already
+  happened, but the upheld complaint goes on their public record.
+
+**Suspension.** 3 upheld complaints within 90 days (`COMPLAINTS`) pause the curator's playlists: playlist
+detail serves `suspended: true` and buys answer `403 curator_suspended` before the 402, so nothing is
+charged. Selling resumes as upheld complaints age out of the window.
+
+Why no contract change: the escrow pays the curator at decision time, and holding that payment through a
+complaint window would make every curator wait 7 days to be paid for every review. Refunding upheld
+complaints from the platform's 10% keeps curators paid on time and puts the cost of a bad curator on the
+party that vets them. A v4 escrow with an onchain challenge window is the trustless version, left for
+later.
 
 ## The kept check
 
