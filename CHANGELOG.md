@@ -2,6 +2,19 @@
 
 Written for: judges and reviewers of the Pitch402 submission.
 
+## Design: the curator desk and the receipt share the landing's identity
+
+The landing page has a clear visual language. The curator dashboard and the post-payment receipt had drifted from it: sentence-case bold labels, mono mixed into normal text, rounded 6–8px corners, and plain data lines. The project owner chose the scope and the two main patterns.
+
+| Change | Why |
+|---|---|
+| **`app/ui.tsx`: shared pieces taken from the landing.** Eyebrows (small uppercase mono), uppercase display titles, numbered sections, panels with 2–4px corners, the landing's button styles, chips, status pills, stat tiles, fields. One rule: Archivo for words people read, JetBrains Mono only for data and labels. | One set of parts keeps every screen in the same voice. |
+| **Curator desk** (`/curator`): the landing's header and footer; a title that says what needs doing ("1 to review"); the public record as stat tiles (in review, accepted, rejected, expired, earned net, refunded); each review as a card with album art, tier-coloured spot chip, what the curator gets after the fee, a countdown and the two buttons; recent decisions with status pills and transaction links, open when nothing is waiting; tier prices edited inside tiles coloured like the landing's price grid. | The owner chose rich review cards and stat tiles. A curator should see the song, the money and the clock at a glance. |
+| **Signed-out curator page** explains the three steps (artist pays, you decide, escrow settles) with the fee read from the contract. | The page is now linked from the landing, so it has to stand on its own. |
+| **Receipt card** (`app/ReceiptCard.tsx`): the song and the amount, then four steps (paid, held in escrow, curator decision, on the playlist), each with a link to its proof. While the review is open it re-reads the submission every 15 seconds, so the artist sees the decision arrive. | It was a plain list of fields; the review's progress was not visible. |
+
+Checked by rendering the pages in headless Chrome at 1440px and 390px wide, signed in as the demo curator, including an open review and the in-review, placed and rejected receipt states.
+
 ## Choose your wallet, and find the curator sign-in
 
 | Change | Why |

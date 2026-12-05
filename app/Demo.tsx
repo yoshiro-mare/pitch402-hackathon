@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { Hex } from 'viem'
 import { connect, EXPLORER, explain, injected, payingFetch, settlementTx, usdcBalance, WalletError } from './wallet'
 import HandToAgent from './HandToAgent'
+import ReceiptCard, { type ReceiptData } from './ReceiptCard'
 import { ACCENT, BAD, BG, DIM, INK, LINE, LINE_2, LINE_3, MAX_W, MONO, MUTED, MUTED_2, OK, PANEL, WARN } from './theme'
 
 type Tier = { id: string; label: string; from: number; to: number; price: string }
@@ -545,46 +546,7 @@ export default function Demo({ selectedSpot }: { selectedSpot?: number }) {
 
         {error && <p style={S.error}>{error}</p>}
 
-        {receipt && (
-          <div style={S.paid}>
-            <strong>Paid — spot {receipt.spot} is in review, USDC held in escrow</strong>
-            <dl style={S.dl}>
-              <Row k="Amount" v={`${receipt.amount_paid} ${receipt.currency} (${receipt.term})`} />
-              <Row k="Track" v={receipt.track ? `${receipt.track.name} — ${receipt.track.artist}` : receipt.track_uri} />
-              <Row k="Network" v={receipt.payment.network_name} />
-              <Row k="Settled" v={receipt.payment.settled ? 'yes, onchain' : 'confirming…'} />
-              <Row k="Status" v={receipt.status_note} />
-              {receipt.deadline && (
-                <Row k="Deadline" v={`${new Date(receipt.deadline).toLocaleString()} — refunded if not placed by then`} />
-              )}
-            </dl>
-            {tx && (
-              <p style={S.fine}>
-                <a href={`${EXPLORER}/tx/${tx}`} target="_blank" rel="noreferrer" style={S.txLink}>
-                  View the USDC transfer on Basescan ↗
-                </a>
-                <br />
-                <code style={S.txHash}>{tx}</code>
-              </p>
-            )}
-            <p style={S.fine}>
-              <a href={receipt.receipt_url} target="_blank" rel="noreferrer">Submission</a>
-              {receipt.escrow?.open_tx_url && (
-                <>
-                  {' · '}
-                  <a href={receipt.escrow.open_tx_url} target="_blank" rel="noreferrer">Escrow opened ↗</a>
-                </>
-              )}
-              {receipt.spotify.playlist_url && (
-                <>
-                  {' · '}
-                  <a href={receipt.spotify.playlist_url} target="_blank" rel="noreferrer">Open the playlist</a>
-                </>
-              )}
-
-            </p>
-          </div>
-        )}
+        {receipt && <ReceiptCard initial={receipt as unknown as ReceiptData} tx={tx} />}
 
         {challenge && (
           <div style={S.receipt}>
@@ -724,10 +686,7 @@ const S: Record<string, React.CSSProperties> = {
   actions: { display: 'flex', gap: '.5rem', flexWrap: 'wrap' },
   buttonGhost: { padding: '10px 18px', borderRadius: 2, border: `1px solid ${LINE_2}`, background: 'transparent', color: INK, font: `11px ${MONO}`, letterSpacing: '.1em', textTransform: 'uppercase', cursor: 'pointer' },
   buttonGhostQuiet: { padding: '10px 14px', borderRadius: 2, border: '1px solid transparent', background: 'transparent', color: DIM, font: `11px ${MONO}`, letterSpacing: '.1em', textTransform: 'uppercase', cursor: 'pointer' },
-  paid: { marginTop: '1rem', padding: '16px 20px', borderRadius: 3, background: `color-mix(in oklch, ${OK} 10%, ${BG})`, border: `1px solid color-mix(in oklch, ${OK} 30%, ${BG})`, fontSize: '.88rem' },
   warn: { color: WARN, fontWeight: 600 },
-  txLink: { color: OK, fontWeight: 600 },
-  txHash: { font: `10px ${MONO}`, color: DIM, wordBreak: 'break-all' },
   trackCard: { display: 'flex', gap: '.8rem', alignItems: 'center', padding: '.6rem', borderRadius: 3, border: `1px solid ${LINE}`, background: BG, textDecoration: 'none', color: 'inherit' },
   art: { borderRadius: 2, objectFit: 'cover', flex: '0 0 auto' },
   artFallback: { width: 56, height: 56, display: 'grid', placeItems: 'center', background: LINE, color: DIM, fontSize: '1.4rem' },
