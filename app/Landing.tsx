@@ -67,7 +67,11 @@ function medianTile(stats: { median_response_hours: number | null; median_respon
   const h = stats.median_response_hours
   const min = stats.median_response_minutes
   if (h === null) return { label: 'Median response', value: '—', unit: undefined }
-  if (h < 1 && typeof min === 'number') return { label: 'Median response', value: String(Math.max(min, 1)), unit: min <= 1 ? 'minute' : 'minutes' }
+  if (h < 1 && typeof min === 'number') {
+    return min < 1
+      ? { label: 'Median response', value: '<1', unit: 'minute' }
+      : { label: 'Median response', value: String(min), unit: min === 1 ? 'minute' : 'minutes' }
+  }
   return { label: 'Median response', value: String(h), unit: 'hours' }
 }
 
