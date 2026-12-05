@@ -30,6 +30,7 @@ on the chain, not by the API's word.
 | [agent/allow-escrow.ts](agent/allow-escrow.ts) now moves only the payment-signing rule | Found in this run: it rewrote every rule with a `to` condition, which would have pointed the new Uniswap rule at the escrow. Caught before it ran |
 | The Uniswap policy rule's name is shorter | Privy refuses rule names of 50 characters or more |
 | The agent's policy: pay rule now limited to v4; swap rule to Universal Router 2.1.2, chain 84532, ≤ 0.01 ETH | Applied with `allow-escrow` and `npm run agent:allow-uniswap` |
+| [README.md](README.md): the live transactions above, the Uniswap env vars, a "pay with ETH" step in Try it, and an honest limit on testnet liquidity | The README is where judges start; it described the code but not yet the live run |
 
 ## Uniswap, part 2: curators paid in the token they choose (PitchEscrow v4)
 

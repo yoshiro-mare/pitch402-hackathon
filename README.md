@@ -82,6 +82,16 @@ evidence: [docs/UNISWAP.md](docs/UNISWAP.md). Feedback to Uniswap: [FEEDBACK.md]
 | Decision pays the curator in their token | [lib/review.ts:231](lib/review.ts#L231), [:271](lib/review.ts#L271) (`planPayout`), [lib/escrow.ts:310](lib/escrow.ts#L310) |
 | Agent swaps, then pays the 402, with its wallet policy limited to the Universal Router | [agent/buy-spot.ts:150](agent/buy-spot.ts#L150), [agent/allow-uniswap.ts](agent/allow-uniswap.ts) |
 
+Run live on the production site, Base Sepolia, 2026-12-05 (details in the
+[CHANGELOG](CHANGELOG.md#uniswap-end-to-end-on-production)):
+
+| What happened | Transaction |
+|---|---|
+| A wallet holding only ETH swapped on Uniswap into exactly 2.000000 USDC, the review price | [swap](https://sepolia.basescan.org/tx/0xf45992b99252cb5c5759ed8eb3e012ca2069a6887b2ce93e91646f35cee0d3ff) |
+| It then paid for the review with that USDC through x402 | [payment](https://sepolia.basescan.org/tx/0xbddadc1d94b807bbcb29ebcb74a9c16c0996e535c5f4706e22ff4e79571884b1) |
+| Curator accepted: the 1.8 USDC share was paid as 0.000551 ETH in the same transaction as the decision; the 0.2 USDC fee stayed USDC | [accept](https://sepolia.basescan.org/tx/0x67f62b26d378638feb5bcbab0fb62df8cc1680a3d31edc522e7a66f854442171) |
+| Curator declined the ETH-funded review with feedback, and was paid in ETH the same way | [decline](https://sepolia.basescan.org/tx/0x2ffc3b754ceccc22e8f348cde474bf57983afe69ab8df7720f3b98f9c69c16a2) |
+
 ## What changed in v3
 
 The first two versions sold placements: v1 sold numbered playlist spots outright, and v2 paid the curator
@@ -121,6 +131,9 @@ The main values:
 | `PITCH402_BASE_URL` | Absolute origin used in links |
 | `PITCH402_MIN_FOLLOWERS` | Vetting label threshold, default 100 |
 | `PRIVY_APP_ID`, `PRIVY_APP_SECRET` | Only for the autonomous buyer in `agent/` ([PRIVY.md](docs/PRIVY.md)) |
+| `UNISWAP_API_KEY` | Optional. Server-side key for the Uniswap Trading API; without it, swaps are built from Uniswap's onchain contracts ([UNISWAP.md](docs/UNISWAP.md)) |
+| `UNISWAP_SLIPPAGE_PERCENT` | Slippage allowed on swaps, default 2 |
+| `PITCH402_AGENT_MAX_SWAP_ETH` | Most ETH the buyer agent may swap per review, default 0.01 |
 
 ### Database
 
@@ -172,6 +185,11 @@ curl -si -X POST "$BASE/api/v1/playlists/demo/spots/1" -H 'content-type: applica
 
 # 4. Pay for real with the autonomous buyer (Privy agent wallet, testnet USDC)
 npm run agent:buy
+
+# 5. Hold ETH instead of USDC? The quote carries a ready Uniswap swap for exactly the missing USDC
+curl -s "$BASE/api/v1/playlists/demo/quote?next=1&pay_with=ETH&payer=0xYourWallet" | jq '.payment.funding'
+npm run agent:allow-uniswap          # once: let the agent wallet call the Universal Router
+npm run agent:buy -- --pay-with ETH  # swaps if it is short of USDC, then pays the 402
 ```
 
 Then sign in at `/curator` as the playlist's curator, accept with a note or decline with feedback, and
@@ -226,6 +244,11 @@ No mainnet. No token.
   and real Spotify writes, but the demo playlist belongs to the project. Recruiting curators is the next
   step, and Spotify's Development Mode caps connected curators at 5 until extended quota is granted.
 - **Testnet only.** Base Sepolia USDC. HashKey Chain Testnet is listed, not settled.
+- **Uniswap on testnet is thin.** Swaps use the one Base Sepolia pool with real depth (v3 USDC/WETH
+  0.3%), and only ETH and WETH are offered. Uniswap's Trading API did not route Base Sepolia when we
+  built this, so the swaps are built from Uniswap's onchain contracts instead
+  ([FEEDBACK.md](FEEDBACK.md)). The operator builds the payout swap, but the contract checks the result
+  and pays USDC if the curator would get less than the quoted minimum.
 - **The operator key is trusted** to allocate payments and submit decisions. The contract limits what it
   can do: it cannot pay anyone but the named curator, cannot pay after the deadline, and cannot block a
   refund. See [ESCROW.md](docs/ESCROW.md#trust-model).
