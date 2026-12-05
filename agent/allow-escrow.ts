@@ -21,6 +21,9 @@ async function main() {
   const policy = await privy.policies().get(policyId)
   let updated = 0
   for (const rule of policy.rules) {
+    // Only the payment rule (an EIP-3009 signature). The Uniswap rule also has
+    // a `to` condition, the Universal Router, and must keep it.
+    if (rule.method !== 'eth_signTypedData_v4') continue
     const conditions = rule.conditions as { field?: string; value?: unknown }[]
     const to = conditions.find((c) => c.field === 'to')
     if (!to || !rule.id) continue

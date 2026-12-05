@@ -2,6 +2,35 @@
 
 Written for: judges and reviewers of the Pitch402 submission.
 
+## Uniswap end to end on production
+
+Run on <https://pitch402-hackathon.vercel.app> against PitchEscrow v4 on 2026-12-05. Each step checked
+on the chain, not by the API's word.
+
+**Pay with ETH.** A fresh wallet holding only ETH, no USDC (`0xabb7…0DFe`):
+
+| Step | Evidence |
+|---|---|
+| Funded with 0.003 test ETH, 0 USDC | [tx](https://sepolia.basescan.org/tx/0x62f43977b70f4341a3b2f8280d696ea5882398de2c96143037180c1827fdbab0) |
+| `GET /quote?next=1&pay_with=ETH&payer=…` returned `needed: true`, 2 USDC for 0.000616 ETH, `provider: uniswap_v3_onchain` (no API key on Vercel; the API was not routing Base Sepolia anyway) | quote response |
+| Sent the quoted Universal Router transaction: the wallet then held exactly **2.000000 USDC** | [tx](https://sepolia.basescan.org/tx/0xf45992b99252cb5c5759ed8eb3e012ca2069a6887b2ce93e91646f35cee0d3ff) |
+| Paid the 402 with that USDC into v4: `rcpt_cc4906fc85194e43a75c1060fbbc18b6`, pending review | [tx](https://sepolia.basescan.org/tx/0xbddadc1d94b807bbcb29ebcb74a9c16c0996e535c5f4706e22ff4e79571884b1) |
+
+**Curator paid in ETH.** The demo playlist's curator set "Get paid in: ETH" through
+`PATCH /api/v1/curator/playlists/demo` (wallet sign-in):
+
+| Step | Evidence |
+|---|---|
+| The Privy agent paid 2 USDC for `rcpt_638787d04d41454199bd9231a8f0d5e1` with `--pay-with ETH`; it already held USDC, so the quote said `needed: false` and no swap ran | [tx](https://sepolia.basescan.org/tx/0x64d6096deadc9f3bf5887a482056c1294f950e879887911f84ec78ba6bf1c015) |
+| Curator accepted. One transaction: `ReviewDecided` (1.8 USDC share, 0.2 USDC fee, feedback hash) then `CuratorPaidInToken` (native ETH, 1.8 USDC in, **550,810,012,266,353 wei** out). Curator's ETH balance rose by exactly that; escrow back to 0; track added on Spotify | [tx](https://sepolia.basescan.org/tx/0x67f62b26d378638feb5bcbab0fb62df8cc1680a3d31edc522e7a66f854442171) |
+| Curator declined the ETH-funded review above with 40 words of feedback and fit 2: paid the same way, **550,821,329,914,369 wei** of ETH | [tx](https://sepolia.basescan.org/tx/0x2ffc3b754ceccc22e8f348cde474bf57983afe69ab8df7720f3b98f9c69c16a2) |
+
+| Change | Why |
+|---|---|
+| [agent/allow-escrow.ts](agent/allow-escrow.ts) now moves only the payment-signing rule | Found in this run: it rewrote every rule with a `to` condition, which would have pointed the new Uniswap rule at the escrow. Caught before it ran |
+| The Uniswap policy rule's name is shorter | Privy refuses rule names of 50 characters or more |
+| The agent's policy: pay rule now limited to v4; swap rule to Universal Router 2.1.2, chain 84532, ≤ 0.01 ETH | Applied with `allow-escrow` and `npm run agent:allow-uniswap` |
+
 ## Uniswap, part 2: curators paid in the token they choose (PitchEscrow v4)
 
 Decided with the project owner on 2026-12-05: deploy v4 now; the choice is per playlist, next to the

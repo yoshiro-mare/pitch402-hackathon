@@ -127,6 +127,15 @@ fork tests against Base Sepolia, including the curator paid in native ETH throug
 2.1.2 (`V3_SWAP_EXACT_IN` then `UNWRAP_WETH`). Run them with
 `cd contracts && BASE_SEPOLIA_RPC_URL=https://sepolia.base.org forge test`.
 
+## Live on production
+
+Both directions ran on Base Sepolia through the production site on 2026-12-05, with transaction links
+in the [CHANGELOG](../CHANGELOG.md#uniswap-end-to-end-on-production):
+
+- a wallet holding only ETH swapped into exactly 2 USDC on Uniswap and paid for a review;
+- the curator accepted one review and declined another, and each time was paid about 0.00055 ETH in
+  the same transaction as the decision (`ReviewDecided`, then `CuratorPaidInToken`).
+
 ## Addresses (Base Sepolia, checked onchain 2026-12-05)
 
 | Contract | Address |

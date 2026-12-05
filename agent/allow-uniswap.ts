@@ -16,7 +16,7 @@
 import { parseEther } from 'viem'
 import { env, optionalEnv, privyClient, UNIVERSAL_ROUTER } from './privy.ts'
 
-const RULE_NAME = 'Swap ETH to USDC on Uniswap (Base Sepolia, Universal Router only)'
+const RULE_NAME = 'Swap ETH to USDC via Uniswap Universal Router'
 
 async function main() {
   const privy = privyClient()
