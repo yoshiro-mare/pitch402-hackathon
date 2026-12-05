@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import type { Hex } from 'viem'
-import { connect, EXPLORER, explain, injected, payingFetch, settlementTx, usdcBalance, WalletError } from './wallet'
+import { connect, explain, injected, payingFetch, settlementTx, usdcBalance, WalletError } from './wallet'
 import HandToAgent from './HandToAgent'
 import ReceiptCard, { type ReceiptData } from './ReceiptCard'
-import { ACCENT, BAD, BG, DIM, INK, LINE, LINE_2, LINE_3, MAX_W, MONO, MUTED, MUTED_2, OK, PANEL, WARN } from './theme'
+import { MAX_W } from './theme'
+import { ACCENT, Art, BAD, BG, Chip, DIM, Eyebrow, Field, INK, KV, LINE, LINE_2, MONO, MUTED, MUTED_2, Notice, Panel, Stat, StatGrid, UIStyles, WARN, inputStyle, tierColors } from './ui'
 
 type Tier = { id: string; label: string; from: number; to: number; price: string }
 
@@ -360,229 +361,262 @@ export default function Demo({ selectedSpot }: { selectedSpot?: number }) {
     }
   }
 
+  const tierObj = playlist?.pricing.tiers.find((t) => t.id === tier) ?? null
+  const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`
+
   return (
-    <main className="dm" style={S.page}>
+    <main className="dm" style={{ maxWidth: MAX_W, margin: '0 auto', padding: 'clamp(56px,8vw,110px) clamp(18px,3vw,40px)', color: INK }}>
+      <UIStyles />
       <style>{CSS}</style>
 
       {/*
         Not "Pitch402" — the page above already said that. This is the working
         half, and it should announce itself as the thing that actually charges.
       */}
-      <header>
-        <h1 style={S.h1}>Live console</h1>
-        <p style={S.sub}>
-          The same API an agent calls, with a browser wallet in front of it. A curator opens a
-          100-spot playlist. An artist or agent pays USDC over x402 for a refundable review of a
-          numbered spot. The money waits in an onchain escrow: the curator is paid only if the track
-          lands on their playlist within 72 hours, otherwise it goes back. Cheaper spots sit lower.
+      <header style={{ marginBottom: 24 }}>
+        <Eyebrow dash>Live console · real USDC on Base Sepolia</Eyebrow>
+        <h2 style={{ margin: '16px 0 0', fontSize: 'clamp(28px,4vw,54px)', lineHeight: 1, letterSpacing: '-0.045em', fontWeight: 800, textTransform: 'uppercase' }}>
+          Pitch a track
+        </h2>
+        <p style={{ margin: '16px 0 0', fontSize: 16, lineHeight: 1.6, color: MUTED_2, maxWidth: '42em' }}>
+          The same API an agent calls, with a browser wallet in front of it. You pay USDC over x402 for a refundable review of a
+          numbered spot. The money waits in an onchain escrow: the curator is paid only if the track lands on their playlist within
+          72 hours. Otherwise it comes back to you.
         </p>
       </header>
 
-      <section style={S.stats}>
+      <StatGrid>
         <Stat label="Cycle" value={playlist ? `#${playlist.cycle}` : '…'} />
-        <Stat label="Sold" value={playlist ? `${playlist.spots_sold} / ${playlist.spots_per_cycle}` : '…'} />
+        <Stat label="Sold" value={playlist ? playlist.spots_sold : '…'} unit={playlist ? `of ${playlist.spots_per_cycle}` : undefined} />
         <Stat label="Next free spot" value={playlist?.next_free_spot ? `#${playlist.next_free_spot}` : '—'} />
-        <Stat label="Next spot price" value={quote ? `${quote.price.amount} USDC` : '—'} />
-      </section>
+        <Stat label="Next spot price" value={quote ? quote.price.amount : '—'} unit={quote ? 'USDC' : undefined} />
+      </StatGrid>
 
-      <section style={S.card}>
-        <h2 style={S.h2}>Pitch a track</h2>
+      <form onSubmit={buyWithWallet} className="dm-checkout" style={{ marginTop: 8 }}>
+        {/* ── left: what you are buying ─────────────────────────────── */}
+        <Panel style={{ display: 'grid', gap: 26, alignContent: 'start' }}>
+          <Step n="01" title="Your track">
+            <Field label="Spotify track URL">
+              <input className="ui-input" value={track} onChange={(e) => setTrack(e.target.value)} style={{ ...inputStyle, fontFamily: 'inherit' }} required />
+            </Field>
+            {trackInfo && (
+              <a
+                href={trackInfo.url}
+                target="_blank"
+                rel="noreferrer"
+                className="ui-card"
+                style={{ display: 'flex', gap: 14, alignItems: 'center', padding: 12, marginTop: 10, border: `1px solid ${LINE}`, borderRadius: 3, background: BG, color: INK, textDecoration: 'none' }}
+              >
+                <Art src={trackInfo.album_image} size={56} />
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 17, fontWeight: 700, letterSpacing: '-0.02em', display: 'flex', alignItems: 'center', gap: 8 }}>
+                    {trackInfo.name}
+                    {trackInfo.explicit && <Chip>E</Chip>}
+                  </div>
+                  <div style={{ color: MUTED_2, marginTop: 2 }}>{trackInfo.artist}</div>
+                  <div style={{ font: `11px ${MONO}`, color: MUTED, marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {trackInfo.album} · {mmss(trackInfo.duration_ms)}
+                  </div>
+                </div>
+              </a>
+            )}
+            {!trackInfo && trackBusy && <p style={{ ...fine, marginTop: 10 }}>Looking up the track…</p>}
+            {trackErr && <Notice tone="bad">{trackErr}</Notice>}
+          </Step>
 
-        <div style={S.netRow}>
-          <span style={S.netLabel}>Pay on</span>
-          {(playlist?.payment.networks ?? []).map((n) => (
-            <button
-              key={n.network}
-              type="button"
-              onClick={() => setNetwork(n.network)}
-              className={`net ${network === n.network ? 'on' : ''}`}
-              title={`${n.name} · ${n.chain}`}
-            >
-              {n.name}
-              <small>{n.settlement === 'live' ? 'settles live' : 'no facilitator'}</small>
-            </button>
-          ))}
-        </div>
-
-        <form onSubmit={buyWithWallet} style={S.form}>
-          <label style={S.label}>
-            Spotify track URL
-            <input value={track} onChange={(e) => setTrack(e.target.value)} style={S.input} required />
-          </label>
-
-          {trackInfo && (
-            <a href={trackInfo.url} target="_blank" rel="noreferrer" style={S.trackCard}>
-              {trackInfo.album_image ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={trackInfo.album_image} alt="" width={56} height={56} style={S.art} />
-              ) : (
-                <div style={{ ...S.art, ...S.artFallback }}>♪</div>
-              )}
-              <div style={S.trackMeta}>
-                <strong style={S.trackName}>
-                  {trackInfo.name}
-                  {trackInfo.explicit && <span style={S.explicit}>E</span>}
-                </strong>
-                <span style={S.trackSub}>{trackInfo.artist}</span>
-                <span style={S.trackSub}>
-                  {trackInfo.album} · {mmss(trackInfo.duration_ms)}
-                </span>
-              </div>
-            </a>
-          )}
-          {!trackInfo && trackBusy && <p style={S.fine}>Looking up track…</p>}
-          {trackErr && <p style={S.error}>{trackErr}</p>}
           {/*
             Four prices, not a hundred numbers. The buyer chooses what to pay;
             the server decides which slot that buys, so the expensive tiers can
             be skipped without hunting through a grid for a free cheap one.
           */}
-          <div style={S.label}>
-            Pick a tier
-            <div style={S.tiers}>
+          <Step n="02" title="Pick a price" hint="You pick the price. You get the next open slot in that tier.">
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(130px,1fr))', gap: 8 }}>
               {(playlist?.pricing.tiers ?? []).map((t) => {
                 const left = playlist ? remainingIn(t, playlist) : 0
+                const c = tierColors(t.id)
+                const on = tier === t.id
                 return (
                   <button
                     key={t.id}
                     type="button"
                     onClick={() => setTier(t.id)}
                     disabled={left === 0}
-                    className={`tier ${tier === t.id ? 'on' : ''}`}
+                    className={`dm-tier ${on ? 'on' : ''}`}
+                    aria-pressed={on}
                     title={`${t.label} — spots ${t.from}-${t.to}`}
                   >
-                    <b>{t.label}</b>
-                    <span>{t.price} USDC</span>
-                    <small>{left === 0 ? 'sold out' : `${left} left of ${t.to - t.from + 1}`}</small>
+                    <span style={{ background: c.bg, color: c.fg, padding: '7px 10px', display: 'flex', justifyContent: 'space-between', font: `10px ${MONO}`, letterSpacing: '0.12em', textTransform: 'uppercase' }}>
+                      <b>{t.label}</b>
+                      <span>{t.from === t.to ? `#${t.from}` : `${t.from}–${t.to}`}</span>
+                    </span>
+                    <span style={{ padding: '12px 10px 10px', display: 'block' }}>
+                      <span style={{ fontSize: 30, fontWeight: 800, letterSpacing: '-0.05em', lineHeight: 0.9 }}>{t.price}</span>
+                      <span style={{ font: `11px ${MONO}`, color: MUTED, marginLeft: 6 }}>USDC</span>
+                      <span style={{ display: 'block', font: `10px ${MONO}`, letterSpacing: '0.1em', textTransform: 'uppercase', color: left === 0 ? BAD : on ? ACCENT : MUTED, marginTop: 10 }}>
+                        {left === 0 ? 'Sold out' : `${left} of ${t.to - t.from + 1} left`}
+                      </span>
+                    </span>
                   </button>
                 )
               })}
             </div>
-          </div>
+          </Step>
 
-          <p style={S.fine}>You pick the price. We give you the next open slot in that tier.</p>
-
-          <div style={S.row}>
-            <div style={{ ...S.label, flex: '2 1 14rem' }}>
-              Your slot
-              <div style={{ ...S.input, ...S.slot }}>
-                {tierFull
-                  ? 'This tier is full.'
-                  : quoting && !quote
-                    ? 'Quoting…'
-                    : quote
-                      ? `Slot ${quote.spot} · ${quote.price.amount} USDC`
-                      : '—'}
+          <Step n="03" title="Term and network">
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(200px,1fr))', gap: 12 }}>
+              <Field label="Term">
+                <select className="ui-input" value={term} onChange={(e) => setTerm(e.target.value)} style={inputStyle}>
+                  {Object.entries(playlist?.pricing.term_multipliers ?? { cycle: 1 }).map(([t, m]) => (
+                    <option key={t} value={t}>
+                      {t} · {m}x price
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                <span style={{ font: `10px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>Pay on</span>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {(playlist?.payment.networks ?? []).map((n) => (
+                    <button
+                      key={n.network}
+                      type="button"
+                      onClick={() => setNetwork(n.network)}
+                      className={`dm-net ${network === n.network ? 'on' : ''}`}
+                      aria-pressed={network === n.network}
+                      title={`${n.name} · ${n.chain}`}
+                    >
+                      {n.name}
+                      <small>{n.settlement === 'live' ? 'settles live' : 'no facilitator'}</small>
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
-            <label style={{ ...S.label, flex: '1 1 8rem' }}>
-              Term
-              <select value={term} onChange={(e) => setTerm(e.target.value)} style={S.input}>
-                {Object.entries(playlist?.pricing.term_multipliers ?? { cycle: 1 }).map(([t, m]) => (
-                  <option key={t} value={t}>
-                    {t} ({m}x)
-                  </option>
-                ))}
-              </select>
-            </label>
+          </Step>
+        </Panel>
+
+        {/* ── right: the order, and the button that charges ─────────── */}
+        <Panel style={{ position: 'sticky', top: 16, alignSelf: 'start', display: 'grid', gap: 18 }}>
+          <Eyebrow>Your order</Eyebrow>
+          <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12 }}>
+            <div>
+              <div style={{ font: `10px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>Slot</div>
+              <div style={{ fontSize: 56, fontWeight: 800, letterSpacing: '-0.06em', lineHeight: 0.85, marginTop: 8 }}>
+                {tierFull ? '—' : quote ? `#${quote.spot}` : quoting ? '…' : '—'}
+              </div>
+            </div>
+            <div style={{ textAlign: 'right' }}>
+              <div style={{ font: `10px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>Total</div>
+              <div style={{ font: `30px ${MONO}`, letterSpacing: '-0.03em', marginTop: 8 }}>{amount ?? '—'}</div>
+              <div style={{ font: `11px ${MONO}`, color: MUTED }}>USDC</div>
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {tierObj && (
+              <Chip bg={tierColors(tierObj.id).bg} fg={tierColors(tierObj.id).fg}>
+                {tierObj.label}
+              </Chip>
+            )}
+            <Chip>{term}</Chip>
+            <Chip>{playlist?.payment.networks.find((n) => n.network === network)?.name ?? network}</Chip>
+            <Chip>Refundable</Chip>
+          </div>
+          {tierFull && <Notice tone="warn">This tier is full. Pick another price.</Notice>}
+          {requoted && <Notice tone="warn">{requoted}</Notice>}
+
+          <button type="submit" className="ui-btn ui-btn--accent" style={{ padding: '16px 20px', fontSize: 15, width: '100%' }} disabled={paying || busy || !canBuy}>
+            {tierFull
+              ? 'This tier is full'
+              : paying
+                ? 'Waiting for your wallet…'
+                : wallet
+                  ? `Buy slot ${quote?.spot ?? ''} — ${selectedTotal}`
+                  : `Connect wallet & buy — ${selectedTotal}`}
+          </button>
+
+          <div style={{ font: `11px ${MONO}`, lineHeight: 1.7, color: MUTED }}>
+            {wallet ? (
+              <>
+                Paying from <span style={{ color: INK }}>{short(wallet)}</span>
+                {balance !== null && <> · {balance} USDC</>}
+                {balance !== null && amount !== null && balance < Number(amount) && <span style={{ color: WARN }}> · not enough for this spot</span>}
+                <br />
+                You sign an authorization, not a transaction: no ETH, no gas.{' '}
+                <button type="button" onClick={connectWallet} className="ui-link" style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', font: 'inherit' }}>
+                  Use another wallet
+                </button>
+              </>
+            ) : hasWallet ? (
+              'Needs Base Sepolia USDC. Your wallet asks to switch network, then to sign: no gas, no account, no signup.'
+            ) : (
+              'No browser wallet found. Install MetaMask, Rabby or Rainbow, or buy headlessly with examples/buy-spot.ts.'
+            )}
           </div>
 
-          {requoted && <p style={S.notice}>{requoted}</p>}
-          <div style={S.actions}>
-            <button type="submit" disabled={paying || busy || !canBuy} style={S.button}>
-              {tierFull
-                ? 'This tier is full'
-                : paying
-                  ? 'Waiting for your wallet…'
-                  : wallet
-                    ? `Buy this slot — ${selectedTotal}`
-                    : `Connect wallet & buy this slot — ${selectedTotal}`}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', borderTop: `1px solid ${LINE}`, paddingTop: 16 }}>
+            <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={() => setShowAgent((v) => !v)} disabled={!canBuy}>
+              {showAgent ? 'Hide agent order' : 'Hand this to an agent'}
             </button>
-            <button type="button" onClick={() => setShowAgent((v) => !v)} disabled={!canBuy} style={S.buttonGhost}>
-              {showAgent ? 'Hide' : 'Hand this to an agent'}
-            </button>
-            <button type="button" onClick={requestPayment} disabled={busy || paying || !canBuy} style={S.buttonGhostQuiet}>
-              {busy ? 'Requesting…' : 'Raw 402'}
+            <button type="button" className="ui-btn ui-btn--ghost ui-btn--sm" onClick={requestPayment} disabled={busy || paying || !canBuy}>
+              {busy ? 'Requesting…' : 'Show the raw 402'}
             </button>
           </div>
+        </Panel>
+      </form>
 
-          {showAgent && (
-            <HandToAgent
-              order={{
-                base: typeof window === 'undefined' ? '' : window.location.origin,
-                playlist: 'demo',
-                spot: selected,
-                term,
-                trackUri: trackInfo?.uri ?? track,
-                price: amount ?? '0',
-              }}
-            />
-          )}
+      {showAgent && (
+        <div style={{ marginTop: 8 }}>
+          <HandToAgent
+            order={{
+              base: typeof window === 'undefined' ? '' : window.location.origin,
+              playlist: 'demo',
+              spot: selected,
+              term,
+              trackUri: trackInfo?.uri ?? track,
+              price: amount ?? '0',
+            }}
+          />
+        </div>
+      )}
 
-          {wallet ? (
-            <p style={S.fine}>
-              Paying from <Code>{`${wallet.slice(0, 6)}…${wallet.slice(-4)}`}</Code>
-              {balance !== null && <> · {balance} USDC on Base Sepolia</>}
-              {balance !== null && amount !== null && balance < Number(amount) && (
-                <span style={S.warn}> — not enough for this spot</span>
-              )}
-              . You sign an authorization, not a transaction: no ETH, no gas.{' '}
-              <button
-                type="button"
-                onClick={connectWallet}
-                style={{ background: 'none', border: 'none', padding: 0, color: 'inherit', textDecoration: 'underline', cursor: 'pointer', font: 'inherit' }}
-              >
-                Use another wallet
-              </button>
-            </p>
-          ) : (
-            <p style={S.fine}>
-              {hasWallet
-                ? 'Needs Base Sepolia USDC. You will be asked to switch network, then to sign — no gas, no account, no signup.'
-                : 'No browser wallet detected. Install MetaMask, Rabby or Rainbow, or buy headlessly with examples/buy-spot.ts — no credentials from us either way.'}
-            </p>
-          )}
-        </form>
+      {error && <Notice tone="bad">{error}</Notice>}
 
-        {error && <p style={S.error}>{error}</p>}
+      {receipt && <ReceiptCard initial={receipt as unknown as ReceiptData} tx={tx} />}
 
-        {receipt && <ReceiptCard initial={receipt as unknown as ReceiptData} tx={tx} />}
-
-        {challenge && (
-          <div style={S.receipt}>
-            <strong>HTTP {challenge.status} — payment required</strong>
-            <dl style={S.dl}>
-              <Row k="Spot" v={`#${challenge.body.spot ?? selected}`} />
-              <Row
-                k="Price"
-                v={
-                  challenge.body.price
-                    ? `${challenge.body.price.amount} ${challenge.body.price.currency} (${challenge.body.term ?? term})`
-                    : '—'
-                }
-              />
-              <Row k="Pay to" v={challenge.body.payment?.pay_to ?? '—'} />
-              <Row k="Network" v={challenge.body.payment?.selected_network ?? network} />
-              <Row k="Settlement" v={challenge.body.payment?.settlement ?? '—'} />
-            </dl>
-            {challenge.body.message && <p style={S.fine}>{challenge.body.message}</p>}
-            <details>
-              <summary style={S.fine}>Raw 402 body</summary>
-              <pre style={S.pre}>{JSON.stringify(challenge.body, null, 2)}</pre>
-            </details>
+      {challenge && (
+        <Panel style={{ marginTop: 16 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+            <Eyebrow dash>HTTP {challenge.status} · payment required</Eyebrow>
+            <Chip>Nothing was charged</Chip>
           </div>
-        )}
-      </section>
+          <div style={{ marginTop: 14 }}>
+            <KV k="Spot">#{challenge.body.spot ?? selected}</KV>
+            <KV k="Price">
+              {challenge.body.price ? `${challenge.body.price.amount} ${challenge.body.price.currency} (${challenge.body.term ?? term})` : '—'}
+            </KV>
+            <KV k="Pay to">
+              <code style={{ font: `13px ${MONO}`, wordBreak: 'break-all' }}>{challenge.body.payment?.pay_to ?? '—'}</code>
+            </KV>
+            <KV k="Network">{challenge.body.payment?.selected_network ?? network}</KV>
+            <KV k="Settlement">{challenge.body.payment?.settlement ?? '—'}</KV>
+          </div>
+          {challenge.body.message && <p style={{ ...fine, marginTop: 12 }}>{challenge.body.message}</p>}
+          <details style={{ marginTop: 12 }}>
+            <summary style={{ ...fine, cursor: 'pointer', letterSpacing: '0.12em', textTransform: 'uppercase' }}>Raw 402 body</summary>
+            <pre style={{ margin: '10px 0 0', padding: 14, borderRadius: 3, background: BG, border: `1px solid ${LINE}`, color: MUTED_2, font: `11px ${MONO}`, lineHeight: 1.7, overflowX: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+              {JSON.stringify(challenge.body, null, 2)}
+            </pre>
+          </details>
+        </Panel>
+      )}
 
-      <footer style={S.footer}>
-        For agents:{' '}
-        {['/agents', '/api/v1/playlists/demo', '/api/v1/playlists/demo/quote?next=1', '/llms.txt', '/.well-known/agent.json'].map(
-          (href) => (
-            <a key={href} href={href} style={S.link}>
-              {href}
-            </a>
-          ),
-        )}
+      <footer style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 28 }}>
+        <Eyebrow style={{ marginRight: 8 }}>For agents</Eyebrow>
+        {['/agents', '/api/v1/playlists/demo', '/api/v1/playlists/demo/quote?next=1', '/llms.txt', '/.well-known/agent.json'].map((href) => (
+          <a key={href} href={href} className="ui-btn ui-btn--ghost ui-btn--sm" style={{ textTransform: 'none', letterSpacing: '0.02em' }}>
+            {href}
+          </a>
+        ))}
       </footer>
     </main>
   )
@@ -598,111 +632,37 @@ function remainingIn(tier: Tier, playlist: Playlist): number {
   return free
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+/** A numbered step of the order form, in the landing's eyebrow style. */
+function Step({ n, title, hint, children }: { n: string; title: string; hint?: string; children: React.ReactNode }) {
   return (
-    <div style={S.stat}>
-      <span style={S.statLabel}>{label}</span>
-      <span style={S.statValue}>{value}</span>
+    <div>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, marginBottom: 12 }}>
+        <span style={{ font: `11px ${MONO}`, color: ACCENT, letterSpacing: '0.12em' }}>{n}</span>
+        <span style={{ fontSize: 19, fontWeight: 800, letterSpacing: '-0.03em' }}>{title}</span>
+      </div>
+      {children}
+      {hint && <p style={{ ...fine, marginTop: 10 }}>{hint}</p>}
     </div>
   )
 }
 
-function Code({ children }: { children: React.ReactNode }) {
-  return <code style={{ background: LINE, borderRadius: 2, padding: '.05rem .3rem', fontFamily: MONO, fontSize: '.85em' }}>{children}</code>
-}
-
-function Row({ k, v }: { k: string; v: string }) {
-  return (
-    <>
-      <dt style={S.dt}>{k}</dt>
-      <dd style={S.dd}>{v}</dd>
-    </>
-  )
-}
+const fine: React.CSSProperties = { margin: 0, font: `11px ${MONO}`, lineHeight: 1.7, color: MUTED }
 
 const CSS = `
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(3.4rem, 1fr)); gap: .35rem; }
-.spot { display:flex; flex-direction:column; align-items:center; gap:.1rem; padding:.4rem .2rem;
-  border:1px solid transparent; border-radius:2px; background:${LINE};
-  font-family:${MONO}; color:${INK}; }
-.spot b { font-size:.8rem; font-weight:500; }
-.spot small { font-size:.62rem; opacity:.7; }
-.spot { user-select:none; }
-.spot.sel { outline:2px solid ${INK}; outline-offset:2px; }
-.spot.t10 { background:${INK}; color:${BG}; }
-.spot.t5 { background:${ACCENT}; color:#FFFFFF; }
-.spot.t3 { background:color-mix(in oklch, ${ACCENT} 36%, ${BG}); color:${INK}; }
-.spot.taken, .spot.taken.t10, .spot.taken.t5, .spot.taken.t3 {
-  background:transparent; color:${DIM}; border:1px dashed #4A473F;
-  text-decoration:line-through; }
-.sw { display:inline-block; width:.7rem; height:.7rem; border-radius:2px; vertical-align:middle; }
-.sw.t10 { background:${INK}; } .sw.t5 { background:${ACCENT}; }
-.sw.t3 { background:color-mix(in oklch, ${ACCENT} 36%, ${BG}); }
-.sw.t1 { background:${LINE}; } .sw.taken { background:transparent; border:1px dashed #4A473F; }
-.net { display:flex; flex-direction:column; align-items:flex-start; gap:.05rem; padding:.4rem .7rem;
-  border:1px solid ${LINE_2}; border-radius:2px; background:transparent; font:inherit; font-size:.82rem;
-  color:${INK}; cursor:pointer; transition:border-color .15s ease; }
-.net small { font-family:${MONO}; font-size:.62rem; letter-spacing:.08em; text-transform:uppercase; color:${MUTED}; }
-.net:hover { border-color:${INK}; }
-.net.on { border-color:${ACCENT}; background:color-mix(in oklch, ${ACCENT} 14%, transparent); }
-.net.on small { color:${ACCENT}; }
-.tier { display:flex; flex-direction:column; align-items:flex-start; gap:.15rem; min-width:7.5rem;
-  padding:.65rem .85rem; border:1px solid ${LINE_2}; border-radius:2px; background:transparent;
-  font:inherit; color:${INK}; cursor:pointer; text-align:left; transition:border-color .15s ease; }
-.tier b { font-size:.95rem; font-weight:700; letter-spacing:-0.02em; }
-.tier span { font-family:${MONO}; font-size:.82rem; }
-.tier small { font-family:${MONO}; font-size:.6rem; letter-spacing:.08em; text-transform:uppercase; color:${MUTED}; }
-.tier:hover:not(:disabled) { border-color:${INK}; }
-.tier.on { border-color:${ACCENT}; background:color-mix(in oklch, ${ACCENT} 14%, transparent); }
-.tier.on small { color:${ACCENT}; }
-.tier:disabled { opacity:.45; cursor:not-allowed; text-decoration:line-through; }
+.dm-checkout { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); gap: 8px; align-items: start; }
+@media (max-width: 880px) { .dm-checkout { grid-template-columns: 1fr; } .dm-checkout > :last-child { position: static !important; } }
+.dm-tier { display: block; padding: 0; overflow: hidden; text-align: left; font: inherit; color: ${INK}; background: ${BG};
+  border: 1px solid ${LINE_2}; border-radius: 3px; cursor: pointer; transition: border-color .15s ease, transform .12s ease; }
+.dm-tier:hover:not(:disabled) { border-color: ${INK}; transform: translateY(-2px); }
+.dm-tier.on { border-color: ${ACCENT}; box-shadow: 0 0 0 1px ${ACCENT}; }
+.dm-tier:disabled { opacity: .4; cursor: not-allowed; }
+.dm-net { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 12px;
+  border: 1px solid ${LINE_2}; border-radius: 2px; background: ${BG}; font: inherit; font-size: 14px; font-weight: 600;
+  color: ${INK}; cursor: pointer; transition: border-color .15s ease; }
+.dm-net small { font: 10px ${MONO}; letter-spacing: .1em; text-transform: uppercase; color: ${MUTED}; font-weight: 400; }
+.dm-net:hover { border-color: ${INK}; }
+.dm-net.on { border-color: ${ACCENT}; box-shadow: 0 0 0 1px ${ACCENT}; }
+.dm-net.on small { color: ${ACCENT}; }
 .dm input, .dm select { color-scheme: dark; }
-.dm input:focus, .dm select:focus { outline:none; border-color:${ACCENT}; }
-.dm ::placeholder { color:${DIM}; }
+.dm ::placeholder { color: ${DIM}; }
 `
-
-const S: Record<string, React.CSSProperties> = {
-  page: { maxWidth: MAX_W, margin: '0 auto', padding: `clamp(56px,8vw,110px) 0`, color: INK },
-  h1: { margin: '0 0 .4rem', fontSize: 'clamp(28px,4vw,54px)', lineHeight: 1, letterSpacing: '-0.045em', fontWeight: 800, textTransform: 'uppercase' },
-  sub: { margin: '0 0 1.6rem', fontSize: 15, lineHeight: 1.6, color: MUTED, maxWidth: '38em' },
-  stats: { display: 'flex', flexWrap: 'wrap', gap: '.5rem', marginBottom: '1.4rem' },
-  stat: { flex: '1 1 9rem', border: `1px solid ${LINE}`, borderRadius: 3, padding: '14px 18px', background: PANEL },
-  statLabel: { display: 'block', font: `10px ${MONO}`, letterSpacing: '.14em', textTransform: 'uppercase', color: MUTED },
-  statValue: { display: 'block', font: `20px ${MONO}`, letterSpacing: '-0.03em', marginTop: 8, color: INK },
-  card: { border: `1px solid ${LINE}`, borderRadius: 4, padding: 'clamp(18px,3vw,28px)', background: PANEL, marginBottom: '1.2rem' },
-  h2: { margin: '0 0 1rem', fontSize: 'clamp(18px,2vw,24px)', letterSpacing: '-0.035em', fontWeight: 700 },
-  form: { display: 'flex', flexDirection: 'column', gap: '.8rem', maxWidth: '46rem' },
-  netRow: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '.4rem', marginBottom: '1.1rem' },
-  netLabel: { font: `10px ${MONO}`, letterSpacing: '.14em', textTransform: 'uppercase', color: MUTED, marginRight: '.4rem' },
-  row: { display: 'flex', flexWrap: 'wrap', gap: '.7rem' },
-  label: { display: 'flex', flexDirection: 'column', gap: '.35rem', font: `10px ${MONO}`, letterSpacing: '.14em', textTransform: 'uppercase', color: MUTED },
-  input: { padding: '.6rem .7rem', border: `1px solid ${LINE_2}`, borderRadius: 2, fontFamily: 'inherit', fontSize: '.9rem', letterSpacing: 'normal', textTransform: 'none', color: INK, background: BG },
-  total: { display: 'flex', alignItems: 'center', fontFamily: MONO, fontSize: '1rem', background: 'transparent', borderColor: LINE },
-  slot: { display: 'flex', alignItems: 'center', fontFamily: MONO, fontSize: '1rem', background: 'transparent', borderColor: LINE_2, color: INK },
-  tiers: { display: 'flex', flexWrap: 'wrap', gap: '.5rem' },
-  notice: { margin: 0, padding: '10px 14px', borderRadius: 3, background: `color-mix(in oklch, ${WARN} 12%, ${BG})`, border: `1px solid color-mix(in oklch, ${WARN} 30%, ${BG})`, color: INK, fontSize: '.85rem' },
-  button: { alignSelf: 'flex-start', display: 'inline-flex', alignItems: 'center', gap: 10, padding: '14px 24px', border: 0, borderRadius: 2, background: ACCENT, color: '#FFFFFF', font: 'inherit', fontSize: 15, fontWeight: 700, letterSpacing: '-0.015em', cursor: 'pointer' },
-  fine: { margin: 0, font: `11px ${MONO}`, lineHeight: 1.7, color: MUTED },
-  actions: { display: 'flex', gap: '.5rem', flexWrap: 'wrap' },
-  buttonGhost: { padding: '10px 18px', borderRadius: 2, border: `1px solid ${LINE_2}`, background: 'transparent', color: INK, font: `11px ${MONO}`, letterSpacing: '.1em', textTransform: 'uppercase', cursor: 'pointer' },
-  buttonGhostQuiet: { padding: '10px 14px', borderRadius: 2, border: '1px solid transparent', background: 'transparent', color: DIM, font: `11px ${MONO}`, letterSpacing: '.1em', textTransform: 'uppercase', cursor: 'pointer' },
-  warn: { color: WARN, fontWeight: 600 },
-  trackCard: { display: 'flex', gap: '.8rem', alignItems: 'center', padding: '.6rem', borderRadius: 3, border: `1px solid ${LINE}`, background: BG, textDecoration: 'none', color: 'inherit' },
-  art: { borderRadius: 2, objectFit: 'cover', flex: '0 0 auto' },
-  artFallback: { width: 56, height: 56, display: 'grid', placeItems: 'center', background: LINE, color: DIM, fontSize: '1.4rem' },
-  trackMeta: { display: 'flex', flexDirection: 'column', gap: '.14rem', minWidth: 0 },
-  trackName: { fontSize: '.92rem', fontWeight: 600, letterSpacing: '-0.02em', display: 'flex', alignItems: 'center', gap: '.35rem' },
-  trackSub: { font: `11px ${MONO}`, color: MUTED, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
-  explicit: { font: `9px ${MONO}`, background: LINE_3, color: MUTED, borderRadius: 2, padding: '1px .25rem', lineHeight: 1.5 },
-  error: { marginTop: '.9rem', padding: '12px 16px', borderRadius: 3, background: `color-mix(in oklch, ${BAD} 12%, ${BG})`, border: `1px solid color-mix(in oklch, ${BAD} 32%, ${BG})`, color: INK, fontSize: '.88rem' },
-  receipt: { marginTop: '1rem', padding: '16px 20px', borderRadius: 3, background: BG, border: `1px solid ${LINE_2}`, fontSize: '.88rem' },
-  pre: { margin: '.6rem 0 0', padding: '14px', borderRadius: 3, background: BG, border: `1px solid ${LINE}`, color: MUTED_2, font: `11px ${MONO}`, lineHeight: 1.7, overflowX: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word' },
-  dl: { display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '.25rem .9rem', margin: '.6rem 0' },
-  dt: { font: `10px ${MONO}`, letterSpacing: '.1em', textTransform: 'uppercase', color: MUTED },
-  dd: { margin: 0, wordBreak: 'break-all', fontSize: '.85rem' },
-  legendRow: { display: 'flex', flexWrap: 'wrap', gap: '.6rem', alignItems: 'baseline', justifyContent: 'space-between' },
-  legend: { display: 'flex', flexWrap: 'wrap', gap: '1rem', font: `10px ${MONO}`, letterSpacing: '.12em', textTransform: 'uppercase', color: MUTED, marginBottom: '.9rem' },
-  legendItem: { display: 'inline-flex', alignItems: 'center', gap: '.4rem' },
-  footer: { display: 'flex', flexWrap: 'wrap', gap: '1.2rem', font: `11px ${MONO}`, letterSpacing: '.1em', textTransform: 'uppercase', color: DIM },
-  link: { color: INK },
-}

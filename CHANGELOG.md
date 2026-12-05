@@ -2,6 +2,20 @@
 
 Written for: judges and reviewers of the Pitch402 submission.
 
+## Design: the live console uses the same pieces
+
+The landing's live console (the "Pitch a track" section) was the last screen still on its own styles. It now uses `app/ui.tsx`, the shared pieces the curator desk and the receipt card already use.
+
+| Change | Why |
+|---|---|
+| **A checkout layout.** On the left are three numbered steps (your track, pick a price, term and network). On the right is a sticky "Your order" panel with the slot number, the total, chips for tier, term and network, and the buy button. On screens narrower than 880px the panel moves below the steps. | The buyer can see what they are about to pay while making the choices. |
+| **Price tiers as tiles** with the landing's tier colours, the spot range, the price and how many spots are left. Sold-out tiers are greyed out and cannot be picked. | These match the price grid on the landing, so the colours mean the same thing on both. |
+| **Network as two buttons** ("Base Sepolia · settles live", "HashKey Chain Testnet · no facilitator"). | They state plainly that only Base Sepolia settles. |
+| **The raw 402 reply** is shown in a panel with key/value rows and the JSON below. The agent links are shown as buttons. The old one-off styles were removed. | It is the same data in the same type system as the rest of the site. |
+| **Side padding** now uses the landing's gutter. | On phones the console touched the screen edges. |
+
+Nothing changed in the payment logic. Checked in headless Chrome at 1440px and 390px wide.
+
 ## Design: the curator desk and the receipt share the landing's identity
 
 The landing page has a clear visual language. The curator dashboard and the post-payment receipt had drifted from it: sentence-case bold labels, mono mixed into normal text, rounded 6–8px corners, and plain data lines. The project owner chose the scope and the two main patterns.
