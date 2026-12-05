@@ -223,7 +223,7 @@ export default function Landing() {
           rel="noopener noreferrer"
           style={{ position: 'relative', display: 'block', aspectRatio: '16/9', border: `1px solid ${LINE}`, borderRadius: 4, overflow: 'hidden', background: PANEL }}
         >
-          <Image src="/pitch-thumbnail.jpg" alt="Pitch402 — the pitch" width={1280} height={720} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', opacity: 0.72 }} />
+          <Image src="/pitch-thumbnail-v3.jpg" alt="Pitch402 — the pitch" width={1280} height={720} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', opacity: 0.72 }} />
           <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(180deg,rgba(11,11,10,0.15) 0%,rgba(11,11,10,0.8) 100%)' }} />
           <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 74, height: 74, borderRadius: '50%', background: ACCENT, boxShadow: `0 0 36px 6px oklch(0.68 0.17 265 / 0.35)` }}>

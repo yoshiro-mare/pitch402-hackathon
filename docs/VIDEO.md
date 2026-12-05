@@ -105,8 +105,9 @@ Pitch402. // A fair hearing, / payable by agents.
 | Paid terms (3 months, 1 year) | Removed. Nobody pays for time on a playlist |
 | "The curator is paid when the track is verified" (v2) | The curator is paid for any valid decision |
 
-Keep the thumbnail's "4 weeks waiting" contrast. It still holds: the answer arrives in 72 hours or
-your money comes back.
+The thumbnail keeps its "4 weeks waiting" contrast; the right-hand sign now reads "ANSWER IN 72H"
+instead of "INSTANT SLOT" (`public/pitch-thumbnail-v3.jpg`, used on the landing page). Upload the same
+file as the YouTube thumbnail so the two match.
 
 ## Claims to keep exactly as written
 
