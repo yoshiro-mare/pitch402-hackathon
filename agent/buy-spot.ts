@@ -121,7 +121,7 @@ async function main() {
   if (settlement && (settlement as any).transaction) {
     console.log(`  payment   https://sepolia.basescan.org/tx/${(settlement as any).transaction}`)
   }
-  console.log(`  once decided, rate the feedback: POST ${body.submission_url}/rate {"usefulness":1-5,"signature":"<personal_sign by ${address}>"}`)
+  console.log(`  once decided, rate the feedback: npm run agent:rate -- --submission ${body.submission_id} --usefulness <1-5>`)
 }
 
 main().catch((err: unknown) => {

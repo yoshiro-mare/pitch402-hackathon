@@ -2,6 +2,29 @@
 
 Written for: judges and reviewers of the Pitch402 submission.
 
+## v3 end to end on production, and the agent can rate
+
+The first full v3 run on <https://pitch402-hackathon.vercel.app> (2026-12-05), submission
+`rcpt_1649b4cde4c94c3785d1e6e127336913`, each step checked against the chain or Spotify, not the API's word:
+
+| Step | Evidence |
+|---|---|
+| The Privy agent wallet quoted and paid 2 USDC over x402, no human | [payment](https://sepolia.basescan.org/tx/0x861fd6c6481be5d35715d7dd1060289138df46819e495b74b41ecaf485ccd829) |
+| Review opened on v3: pending, 2 USDC held, curator `0x6918…17B5`, fee 10% | `getReview(keccak256(submission_id))`, contract balance |
+| Curator accepted with a note and fit rating 4. `ReviewDecided`: 1.8 USDC to the curator, 0.2 fee; escrow back to 0 | [payout](https://sepolia.basescan.org/tx/0x1985cb9a9683e2108983e7ad68b3a807afef3902ff826a4e8219de9fb5058733) |
+| `keccak256(decision.hash_preimage)` equals the `feedbackHash` in the event | Hashed locally |
+| Track added to the curator's Spotify playlist; the kept check read it back: on the playlist, `watching` | Spotify Web API |
+| The paying wallet rated the feedback 5/5; a second rating was refused (`already_rated`); the curator's public record shows the review with fit 4 and rating 5, and money balances (8 = 5 paid + 3 refunded) | `GET /api/v1/curators/{id}` |
+
+| Change | Why |
+|---|---|
+| **The agent wallet's Privy policy gets a second, narrow rule** ([agent/allow-rating.ts](agent/allow-rating.ts), `npm run agent:allow-rating`): `personal_sign` only for messages starting with `Pitch402: I rate the feedback on submission ` and at most 160 bytes. Run with the project owner's approval | The run found that the policy, which allowed only the USDC payment, refused the rating signature, so the documented "an agent can rate on its own" was not true. Checked after: a Sign-In with Ethereum message and an over-length rating message are still refused |
+| **`agent/rate-feedback.ts`** (`npm run agent:rate -- --submission rcpt_… --usefulness 4`) signs the exact message the submission asks for and posts it. The buyer script now points to it | Rating is a step of the agent's flow, not a manual curl |
+
+Not yet run live: a decline (the same `decide` call with `accepted = false`, covered by the contract tests), and a rating
+signed by a wallet that did not pay (refused in code by `verifyMessage` against the payer; the submission used here was
+already rated).
+
 ## v3: the artist pays for a review, and the curator is paid for deciding
 
 Until now a payment bought an outcome. v1 sold numbered playlist spots outright. v2 held the money in

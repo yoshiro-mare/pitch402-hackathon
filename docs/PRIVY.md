@@ -36,11 +36,22 @@ recipient straight out of the message:
 | --- | --- |
 | domain `chainId` = 84532 | Base Sepolia only |
 | domain `verifyingContract` = verified USDC | no lookalike token |
-| message `to` = `PITCH402_PAY_TO` | can pay Pitch402 and nobody else |
+| message `to` = the PitchEscrow contract | can pay Pitch402's escrow and nobody else (moved to each new contract with `agent/allow-escrow.ts`) |
 | message `value` ≤ cap | per-payment ceiling |
 
-Privy denies any method no rule allows, so that one ALLOW rule is the agent's entire capability. A
-compromised agent process cannot drain the wallet — it can only overpay Pitch402, up to the cap.
+A second rule, added by [agent/allow-rating.ts](../agent/allow-rating.ts), lets the agent rate the
+feedback it paid for (v3):
+
+| Condition | Effect |
+| --- | --- |
+| method `personal_sign` | message signing only |
+| message starts with `Pitch402: I rate the feedback on submission ` | only Pitch402's rating text; never a Sign-In with Ethereum login, which starts with a domain |
+| message ≤ 160 bytes | nothing long can ride on the prefix |
+
+Privy denies any method no rule allows, so those two ALLOW rules are the agent's entire capability. A
+compromised agent process cannot drain the wallet — it can only overpay Pitch402, up to the cap, or
+rate a review. Checked on 2026-12-05: a login message and an over-length rating message are both
+refused with `policy_violation`.
 
 **3. Caps on both sides of the trust boundary.** `agent/privy.ts` also sets x402 client spend
 controls. That one is advisory — it is in the process an attacker would already own. The Privy
@@ -58,8 +69,10 @@ on a bad quote, and the enclave cap gives a guarantee.
 6. `npm run dev`, then in another shell:
 
 ```
-npm run agent:buy -- --next --track spotify:track:4cOdK2wGLETKBW3PvgPWqT
-npm run agent:buy -- --spot 7 --term 3m --track spotify:track:...
+npm run agent:allow-rating            # once: lets the agent rate feedback
+npm run agent:buy -- --track spotify:track:4cOdK2wGLETKBW3PvgPWqT --ai-usage none
+# after the curator decides:
+npm run agent:rate -- --submission rcpt_… --usefulness 4
 ```
 
 ## Implementation notes
