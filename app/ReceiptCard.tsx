@@ -118,6 +118,8 @@ export type ReceiptData = {
     payout_on_decision?: { curator: string; platform_fee: string; fee_bps: number }
     /** v2 name */
     payout_on_accept?: { curator: string; platform_fee: string; fee_bps: number }
+    /** v4: how the curator was paid, USDC or a token swapped through Uniswap */
+    payout?: { token_chosen: string; status: 'usdc' | 'swapped' | 'fell_back'; paid_in: string; amount_out_atomic: string | null } | null
   }
   spotify: { status: string; position?: number | null; playlist_url?: string | null; placed_at?: string | null; error?: string | null; retry?: unknown }
 }
@@ -219,7 +221,7 @@ export default function ReceiptCard({ initial, tx, wallet }: { initial: ReceiptD
       title: decisionTitle[r.status] ?? 'Curator reviewing',
       detail: paidOut
         ? split
-          ? `Decided ${fmtDate(r.decided_at ?? null)} · ${usd(split.curator)} to the curator, ${usd(split.platform_fee)} fee`
+          ? `Decided ${fmtDate(r.decided_at ?? null)} · ${usd(split.curator)} to the curator, ${usd(split.platform_fee)} fee${payoutNote(r.escrow.payout)}`
           : `Decided ${fmtDate(r.decided_at ?? null)}`
         : refunded
           ? `Refunded in full${r.status_reason ? ` · ${r.status_reason}` : ''}`
@@ -603,4 +605,14 @@ function Step({ n, title, detail, state, href, last }: { n: number; title: strin
       )}
     </li>
   )
+}
+
+/** " · paid as 0.00055 ETH via Uniswap", or why USDC was paid instead. Empty for plain USDC payouts. */
+function payoutNote(p: { token_chosen: string; status: string; amount_out_atomic: string | null } | null | undefined): string {
+  if (!p || p.status === 'usdc') return ''
+  if (p.status === 'swapped' && p.amount_out_atomic) {
+    const amount = Number(p.amount_out_atomic) / 1e18
+    return ` · paid as ${amount.toPrecision(3)} ${p.token_chosen} via Uniswap`
+  }
+  return ` · asked for ${p.token_chosen}, paid in USDC (swap fallback)`
 }

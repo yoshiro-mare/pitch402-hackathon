@@ -16,13 +16,14 @@ import {
   http,
   publicActions,
   keccak256,
+  parseEventLogs,
   toHex,
   type Address,
   type Hex,
 } from 'viem'
 import { nonceManager, privateKeyToAccount } from 'viem/accounts'
 import { baseSepolia } from 'viem/chains'
-import { ESCROW_ADDRESS, ESCROW_V3_ADDRESS } from '@/config/pitch402.config'
+import { ESCROW_ADDRESS, ESCROW_V4_ADDRESS } from '@/config/pitch402.config'
 
 export const ESCROW_ABI = [
   {
@@ -48,6 +49,45 @@ export const ESCROW_ABI = [
       { name: 'feedbackHash', type: 'bytes32' },
     ],
     outputs: [],
+  },
+  {
+    type: 'function',
+    name: 'decideWithSwap',
+    stateMutability: 'nonpayable',
+    inputs: [
+      { name: 'id', type: 'bytes32' },
+      { name: 'accepted', type: 'bool' },
+      { name: 'feedbackHash', type: 'bytes32' },
+      {
+        name: 's',
+        type: 'tuple',
+        components: [
+          { name: 'tokenOut', type: 'address' },
+          { name: 'minOut', type: 'uint256' },
+          { name: 'routerCalldata', type: 'bytes' },
+        ],
+      },
+    ],
+    outputs: [],
+  },
+  {
+    type: 'event',
+    name: 'CuratorPaidInToken',
+    inputs: [
+      { name: 'id', type: 'bytes32', indexed: true },
+      { name: 'curator', type: 'address', indexed: true },
+      { name: 'tokenOut', type: 'address', indexed: true },
+      { name: 'usdcIn', type: 'uint96', indexed: false },
+      { name: 'amountOut', type: 'uint256', indexed: false },
+    ],
+  },
+  {
+    type: 'event',
+    name: 'PayoutSwapFailed',
+    inputs: [
+      { name: 'id', type: 'bytes32', indexed: true },
+      { name: 'reason', type: 'bytes', indexed: false },
+    ],
   },
   { type: 'function', name: 'cancel', stateMutability: 'nonpayable', inputs: [{ name: 'id', type: 'bytes32' }], outputs: [] },
   { type: 'function', name: 'refund', stateMutability: 'nonpayable', inputs: [{ name: 'id', type: 'bytes32' }], outputs: [] },
@@ -102,14 +142,14 @@ export function escrowEnabled(): boolean {
 }
 
 /**
- * The server speaks the v3 contract (decide/cancel). If PITCH402_ESCROW_ADDRESS
- * still names an older deployment, a review opened there could never be decided
- * and the artist would wait out the deadline for a refund. Buys refuse instead.
+ * The server speaks the v4 contract (decide, decideWithSwap, cancel). If
+ * PITCH402_ESCROW_ADDRESS still names an older deployment, buys refuse rather
+ * than open reviews on a contract this server is not set up to decide on.
  */
 export function escrowVersionMismatch(): string | null {
   if (!escrowEnabled()) return null
-  if (ESCROW_ADDRESS!.toLowerCase() === ESCROW_V3_ADDRESS.toLowerCase()) return null
-  return `PITCH402_ESCROW_ADDRESS is ${ESCROW_ADDRESS}, not the v3 contract ${ESCROW_V3_ADDRESS}`
+  if (ESCROW_ADDRESS!.toLowerCase() === ESCROW_V4_ADDRESS.toLowerCase()) return null
+  return `PITCH402_ESCROW_ADDRESS is ${ESCROW_ADDRESS}, not the v4 contract ${ESCROW_V4_ADDRESS}`
 }
 
 export function escrowAddress(): Address {
@@ -250,6 +290,58 @@ export function openReview(input: {
 /** Pay the curator for a valid decision. The feedback hash is recorded onchain with it. */
 export const decideReview = (submissionId: string, accepted: boolean, feedbackHash: Hex): Promise<Hex> =>
   send('decide', [escrowId(submissionId), accepted, feedbackHash])
+/**
+ * Gas for decideWithSwap, set explicitly. Estimating would be wrong here: the
+ * contract pays USDC if the swap runs out of gas, so the smallest gas that
+ * "succeeds" is the fallback path, and an estimated call would never swap.
+ * Fork-measured cost is about 350k through Universal Router to native ETH.
+ */
+const DECIDE_WITH_SWAP_GAS = BigInt(800_000)
+
+export type SwapOutcome =
+  | { status: 'swapped'; usdcIn: string; amountOut: string }
+  | { status: 'fell_back'; reason: string }
+
+/**
+ * Pay the curator for a valid decision in the token they chose, through
+ * Uniswap (escrow v4). The contract checks the outcome and pays USDC if the
+ * swap fails; the result says which happened, read from the receipt's events.
+ */
+export function decideReviewWithSwap(
+  submissionId: string,
+  accepted: boolean,
+  feedbackHash: Hex,
+  swap: { tokenOut: Address; minOut: bigint; routerCalldata: Hex },
+): Promise<{ hash: Hex; outcome: SwapOutcome }> {
+  return enqueue(async () => {
+    const { account, publicClient, walletClient } = clients()
+    try {
+      const { request } = await publicClient.simulateContract({
+        address: escrowAddress(),
+        abi: ESCROW_ABI,
+        functionName: 'decideWithSwap',
+        args: [escrowId(submissionId), accepted, feedbackHash, swap],
+        account,
+        gas: DECIDE_WITH_SWAP_GAS,
+      })
+      const hash = await walletClient.writeContract({ ...request, gas: DECIDE_WITH_SWAP_GAS })
+      const receipt = await publicClient.waitForTransactionReceipt({ hash })
+      if (receipt.status !== 'success') throw new EscrowError('decideWithSwap reverted', hash)
+      const events = parseEventLogs({ abi: ESCROW_ABI, logs: receipt.logs, eventName: ['CuratorPaidInToken', 'PayoutSwapFailed'] })
+      const paid = events.find((e) => e.eventName === 'CuratorPaidInToken')
+      if (paid && paid.eventName === 'CuratorPaidInToken') {
+        return { hash, outcome: { status: 'swapped', usdcIn: paid.args.usdcIn.toString(), amountOut: paid.args.amountOut.toString() } }
+      }
+      const failed = events.find((e) => e.eventName === 'PayoutSwapFailed')
+      const reason = failed && failed.eventName === 'PayoutSwapFailed' ? failed.args.reason : '0x'
+      return { hash, outcome: { status: 'fell_back', reason: reason === '0x' ? 'swap failed' : `swap failed: ${reason.slice(0, 74)}` } }
+    } catch (err) {
+      if (err instanceof EscrowError) throw err
+      throw new EscrowError('escrow decideWithSwap failed', describe(err))
+    }
+  })
+}
+
 /** Refund the artist in full before any decision. */
 export const cancelReview = (submissionId: string): Promise<Hex> => send('cancel', [escrowId(submissionId)])
 export const refundReview = (submissionId: string): Promise<Hex> => send('refund', [escrowId(submissionId)])

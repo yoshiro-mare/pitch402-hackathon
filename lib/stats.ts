@@ -7,7 +7,7 @@
  * to its escrow transactions; nothing is estimated and nothing is about streams.
  */
 import { formatUnits } from 'viem'
-import { ESCROW_DEPLOYMENTS, ESCROW_V3_ADDRESS, ESCROW_V3_FROM, USDC_DECIMALS } from '@/config/pitch402.config'
+import { ESCROW_DEPLOYMENTS, ESCROW_V3_ADDRESS, ESCROW_V3_FROM, ESCROW_V4_ADDRESS, USDC_DECIMALS } from '@/config/pitch402.config'
 import { explorerAddress } from '@/lib/escrow'
 import { listPlaylists, listSubmissions, type Receipt } from '@/lib/store'
 import { complaintStats } from '@/lib/trust'
@@ -73,8 +73,10 @@ export function computeStats(all: Receipt[], now = Date.now()) {
   return {
     as_of: new Date(now).toISOString(),
     network: 'base-sepolia' as const,
-    contract: ESCROW_V3_ADDRESS,
-    contract_url: explorerAddress(ESCROW_V3_ADDRESS),
+    // v4 decides with the same rules as v3 (plus optional Uniswap payouts), so both count.
+    contract: ESCROW_V4_ADDRESS,
+    contract_url: explorerAddress(ESCROW_V4_ADDRESS),
+    earlier_contracts: [ESCROW_V3_ADDRESS],
     since: ESCROW_V3_FROM,
     reviews: {
       paid: rows.length,

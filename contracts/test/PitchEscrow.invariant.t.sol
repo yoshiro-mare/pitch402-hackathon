@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
-import {Test} from "forge-std/Test.sol";
+import {Test, console2} from "forge-std/Test.sol";
 import {StdInvariant} from "forge-std/StdInvariant.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {PitchEscrow} from "../src/PitchEscrow.sol";
 import {MockUSDC} from "./mocks/MockUSDC.sol";
+import {MockToken, MockPermit2, MockRouter} from "./mocks/MockSwap.sol";
 
 /// @dev Drives the escrow only through valid transitions so fail_on_revert = true surfaces real bugs.
 contract EscrowHandler is Test {
@@ -22,7 +23,7 @@ contract EscrowHandler is Test {
     uint256 internal nonce;
 
     uint256 public ghostDeposited;
-    /// @dev Gross amount of decided reviews; always ghostCuratorPaid + ghostFees.
+    /// @dev Gross amount of decided reviews; always ghostCuratorPaid + ghostSwapIn + ghostFees.
     uint256 public ghostDecided;
     uint256 public ghostAcceptedCount;
     uint256 public ghostRejectedCount;
@@ -30,11 +31,29 @@ contract EscrowHandler is Test {
     uint256 public ghostFees;
     uint256 public ghostRefunded;
     uint256 public ghostSwept;
+    /// @dev USDC that left the escrow into the router on successful swaps (part of the curator share).
+    uint256 public ghostSwapIn;
+    uint256 public ghostSwapOk;
+    uint256 public ghostSwapFallback;
     mapping(bytes4 => uint256) public calls;
 
-    constructor(PitchEscrow escrow_, MockUSDC usdc_, address owner_, address operator_, address feeRecipient_) {
+    MockRouter public immutable router;
+    MockPermit2 public immutable permit2;
+    MockToken public immutable out;
+
+    constructor(
+        PitchEscrow escrow_,
+        MockUSDC usdc_,
+        address owner_,
+        address operator_,
+        address feeRecipient_,
+        MockRouter router_
+    ) {
         escrow = escrow_;
         usdc = usdc_;
+        router = router_;
+        permit2 = router_.permit2();
+        out = router_.tokenOutErc20();
         owner = owner_;
         operator = operator_;
         feeRecipient = feeRecipient_;
@@ -101,6 +120,118 @@ contract EscrowHandler is Test {
         if (accepted) ghostAcceptedCount++;
         else ghostRejectedCount++;
         calls[this.decide.selector]++;
+    }
+
+    /// @dev Operator decides with a payout swap through a router that misbehaves at random (pulls too much, pays too
+    ///      little or nothing, reverts, reverts with a huge reason, leaves allowance, delivers elsewhere, tries to
+    ///      reenter). Whatever it does: fee exact in USDC, curator share = USDC to curator + USDC to router, full
+    ///      share in USDC on fallback, approvals end at zero, nothing else moves.
+    struct SwapCase {
+        bytes32 id;
+        PitchEscrow.Review r;
+        uint96 fee;
+        uint96 net;
+        address tokenOut;
+        uint256 minOut;
+        uint256 curatorUsdc0;
+        uint256 fee0;
+        uint256 router0;
+        uint256 out0;
+        uint256 artist0;
+        uint256 held0;
+    }
+
+    function decideWithSwap(
+        uint256 seed,
+        bool accepted,
+        uint8 modeSeed,
+        bool viaPermit2,
+        bool native,
+        uint256 minOutSeed,
+        uint8 reentrySeed
+    ) external {
+        SwapCase memory c;
+        bool found;
+        (found, c.id) = _findPending(seed, true);
+        if (!found) return;
+        MockRouter.Mode mode = MockRouter.Mode(modeSeed % 10);
+        if (mode == MockRouter.Mode.GasBurn) mode = MockRouter.Mode.RevertBomb; // GasBurn has its own unit test
+        router.configure(mode, viaPermit2, 1e12, 3);
+        _armReentry(reentrySeed, seed);
+
+        c.r = escrow.getReview(c.id);
+        c.fee = uint96((uint256(c.r.amount) * c.r.feeBps) / 10_000);
+        c.net = c.r.amount - c.fee;
+        c.tokenOut = native ? address(0) : address(out);
+        c.minOut = bound(minOutSeed, 1, uint256(c.net) * 1e12 / 1e6 + 1);
+        c.curatorUsdc0 = usdc.balanceOf(c.r.curator);
+        c.fee0 = usdc.balanceOf(feeRecipient);
+        c.router0 = usdc.balanceOf(address(router));
+        c.out0 = _outBal(c.tokenOut, c.r.curator);
+        c.artist0 = usdc.balanceOf(c.r.artist);
+        c.held0 = escrow.totalHeld();
+
+        vm.prank(operator);
+        escrow.decideWithSwap(
+            c.id,
+            accepted,
+            keccak256(abi.encode(seed, "swap")),
+            PitchEscrow.PayoutSwap({
+                tokenOut: c.tokenOut,
+                minOut: c.minOut,
+                routerCalldata: abi.encodeCall(MockRouter.swap, (c.tokenOut, uint256(c.net), c.r.curator))
+            })
+        );
+        router.armReentry(address(0), "", false);
+        _checkSwapCase(c, accepted);
+        calls[this.decideWithSwap.selector]++;
+    }
+
+    function _checkSwapCase(SwapCase memory c, bool accepted) internal {
+        uint256 curatorUsdc = usdc.balanceOf(c.r.curator) - c.curatorUsdc0;
+        uint256 swapIn = usdc.balanceOf(address(router)) - c.router0;
+        uint256 outGot = _outBal(c.tokenOut, c.r.curator) - c.out0;
+        assertEq(usdc.balanceOf(feeRecipient) - c.fee0, c.fee, "fee exact, in USDC");
+        assertEq(curatorUsdc + swapIn, c.net, "curator share fully accounted");
+        assertEq(usdc.balanceOf(c.r.artist), c.artist0, "decideWithSwap never pays the artist");
+        assertEq(escrow.totalHeld(), c.held0 - c.r.amount);
+        if (swapIn == 0 && outGot == 0) {
+            assertEq(curatorUsdc, c.net, "fallback pays the full share in USDC");
+            ghostSwapFallback++;
+        } else {
+            assertGe(outGot, c.minOut, "swap delivered at least minOut");
+            ghostSwapOk++;
+        }
+        assertEq(usdc.allowance(address(escrow), address(router)), 0);
+        assertEq(usdc.allowance(address(escrow), address(permit2)), 0);
+        (uint160 p2Allowance,,) = permit2.allowance(address(escrow), address(usdc), address(router));
+        assertEq(p2Allowance, 0);
+        PitchEscrow.Review memory after_ = escrow.getReview(c.id);
+        assertEq(uint8(after_.status), uint8(PitchEscrow.Status.Decided));
+        assertEq(after_.accepted, accepted);
+
+        ghostDecided += c.r.amount;
+        ghostCuratorPaid += curatorUsdc;
+        ghostSwapIn += swapIn;
+        ghostFees += c.fee;
+        if (accepted) ghostAcceptedCount++;
+        else ghostRejectedCount++;
+    }
+
+    function _outBal(address tokenOut, address who) internal view returns (uint256) {
+        return tokenOut == address(0) ? who.balance : out.balanceOf(who);
+    }
+
+    function _armReentry(uint8 reentrySeed, uint256 seed) internal {
+        uint256 kind = reentrySeed % 5;
+        if (kind == 0 || ids.length == 0) return;
+        bytes32 target = ids[seed % ids.length];
+        bytes memory payload;
+        if (kind == 1) payload = abi.encodeCall(PitchEscrow.cancel, (target));
+        else if (kind == 2) payload = abi.encodeCall(PitchEscrow.refund, (target));
+        else if (kind == 3) payload = abi.encodeCall(PitchEscrow.sweep, (address(router)));
+        else payload = abi.encodeCall(PitchEscrow.decide, (target, true, bytes32(uint256(1))));
+        router.armReentry(address(escrow), payload, reentrySeed % 2 == 0);
     }
 
     /// @dev Curator or operator cancels a Pending review at any time; artist is refunded in full.
@@ -180,9 +311,21 @@ contract PitchEscrowInvariantTest is StdInvariant, Test {
         address operator = makeAddr("operator");
         usdc = new MockUSDC();
         address feeRecipient = makeAddr("feeRecipient");
-        escrow = new PitchEscrow(IERC20(address(usdc)), owner, operator, 1000, feeRecipient);
-        handler = new EscrowHandler(escrow, usdc, owner, operator, feeRecipient);
+        MockPermit2 permit2 = new MockPermit2();
+        MockRouter router = new MockRouter(IERC20(address(usdc)), permit2, new MockToken());
+        vm.deal(address(router), type(uint128).max);
+        escrow = new PitchEscrow(
+            IERC20(address(usdc)), owner, operator, 1000, feeRecipient, address(router), address(permit2)
+        );
+        handler = new EscrowHandler(escrow, usdc, owner, operator, feeRecipient, router);
         targetContract(address(handler));
+    }
+
+    /// @dev Reports how many swap payouts succeeded vs fell back, so a run that never reached either is visible.
+    function afterInvariant() public view {
+        console2.log("decideWithSwap ok", handler.ghostSwapOk());
+        console2.log("decideWithSwap fallback", handler.ghostSwapFallback());
+        console2.log("decide via swap ghostSwapIn", handler.ghostSwapIn());
     }
 
     /// @dev Settled reviews are terminal: Decided reviews never flip, `accepted` is only ever set on Decided,
@@ -216,20 +359,32 @@ contract PitchEscrowInvariantTest is StdInvariant, Test {
         assertEq(escrow.totalHeld(), sum);
     }
 
+    /// @dev The escrow never pays out more than came in, never holds ETH, and never leaves an approval behind.
+    function invariant_neverPaysOutMoreThanHeld() public view {
+        uint256 outflow = handler.ghostCuratorPaid() + handler.ghostSwapIn() + handler.ghostFees()
+            + handler.ghostRefunded() + handler.ghostSwept();
+        assertLe(outflow, handler.ghostDeposited());
+        assertEq(address(escrow).balance, 0);
+        assertEq(usdc.allowance(address(escrow), address(handler.router())), 0);
+        assertEq(usdc.allowance(address(escrow), address(handler.permit2())), 0);
+    }
+
     function invariant_balanceCoversHeld() public view {
         assertGe(usdc.balanceOf(address(escrow)), escrow.totalHeld());
         assertEq(escrow.unallocated(), usdc.balanceOf(address(escrow)) - escrow.totalHeld());
     }
 
     /// @dev Custody conservation: every unit that came in is either still here or left through a tracked exit
-    ///      (curator payout on decide, platform fee, artist refund on cancel/expiry, sweep).
+    ///      (curator payout on decide, USDC swapped for the curator, platform fee, artist refund on cancel/expiry,
+    ///      sweep).
     function invariant_conservation() public view {
         assertEq(
             usdc.balanceOf(address(escrow)),
-            handler.ghostDeposited() - handler.ghostCuratorPaid() - handler.ghostFees() - handler.ghostRefunded()
-                - handler.ghostSwept()
+            handler.ghostDeposited() - handler.ghostCuratorPaid() - handler.ghostSwapIn() - handler.ghostFees()
+                - handler.ghostRefunded() - handler.ghostSwept()
         );
-        assertEq(handler.ghostDecided(), handler.ghostCuratorPaid() + handler.ghostFees());
+        assertEq(handler.ghostDecided(), handler.ghostCuratorPaid() + handler.ghostSwapIn() + handler.ghostFees());
+        assertEq(usdc.balanceOf(address(handler.router())), handler.ghostSwapIn());
         assertEq(usdc.balanceOf(handler.sink()), handler.ghostSwept());
         assertEq(usdc.balanceOf(handler.feeRecipient()), handler.ghostFees());
     }

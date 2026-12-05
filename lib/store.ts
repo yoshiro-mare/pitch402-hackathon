@@ -11,6 +11,8 @@ import {
   type NetworkId,
   type Pricing,
   type Term,
+  isPayoutToken,
+  type PayoutToken,
 } from '@/config/pitch402.config'
 import { db, dbEnabled, isUniqueViolation } from '@/lib/db'
 
@@ -125,6 +127,23 @@ export type Complaint = {
   refundTx: string | null
 }
 
+/**
+ * How the curator was paid for a decision. `usdc`: plain `decide`. `swapped`:
+ * escrow v4 `decideWithSwap` delivered `token` through Uniswap
+ * (CuratorPaidInToken). `fell_back`: the swap was attempted and the curator was
+ * paid the full share in USDC instead (PayoutSwapFailed), or no swap could be
+ * built. `token` is what the curator asked for, so a fallback still shows it.
+ * Amounts are atomic strings; `amountOut` is in the token's own units.
+ */
+export type Payout = {
+  token: 'USDC' | 'ETH' | 'WETH'
+  status: 'usdc' | 'swapped' | 'fell_back'
+  usdcIn: string | null
+  amountOut: string | null
+  minOut: string | null
+  reason: string | null
+}
+
 export function isActive(status: SubmissionStatus): boolean {
   return ACTIVE_STATUSES.includes(status)
 }
@@ -182,6 +201,8 @@ export type SoldSpot = {
   aiUsage: AiUsage
   /** the payer's complaint about the review, if they filed one */
   complaint: Complaint | null
+  /** how the curator was paid for the decision; null until decided */
+  payout: Payout | null
 }
 
 export type Receipt = SoldSpot & {
@@ -228,6 +249,8 @@ export type Playlist = {
   genres: string[]
   /** how this playlist treats AI-made music */
   aiPolicy: AiPolicy
+  /** what the curator is paid in: USDC, or ETH / WETH through Uniswap (escrow v4) */
+  payoutToken: PayoutToken
   /** every submission this cycle, active or not. Use activeSold() for inventory. */
   sold: SoldSpot[]
 }
@@ -276,6 +299,7 @@ export type SubmissionPatch = Partial<
     | 'artistRating'
     | 'artistRatedAt'
     | 'complaint'
+    | 'payout'
   >
 >
 
@@ -378,6 +402,7 @@ function buildReceipt(playlist: Playlist, input: SellInput, receiptId: string, a
     artistRatedAt: null,
     aiUsage: input.aiUsage,
     complaint: null,
+    payout: null,
     id: receiptId,
     playlistId: playlist.id,
     currency: 'USDC',
@@ -413,7 +438,7 @@ export function spotsRemaining(playlist: Playlist): number {
 
 /** Fields a curator can change on their playlist. */
 export type PlaylistPatch = Partial<
-  Pick<Playlist, 'name' | 'curatorWallet' | 'pricing' | 'cycleStartedAt' | 'genres' | 'aiPolicy'>
+  Pick<Playlist, 'name' | 'curatorWallet' | 'pricing' | 'cycleStartedAt' | 'genres' | 'aiPolicy' | 'payoutToken'>
 >
 
 export type NewPlaylist = { id: string; name: string; curator: string; curatorId: string; curatorWallet: string }
@@ -454,6 +479,7 @@ function emptyPlaylist(input: NewPlaylist): Playlist {
     pricing: DEFAULT_PRICING,
     genres: [],
     aiPolicy: 'open',
+    payoutToken: 'USDC',
     sold: [],
   }
 }
@@ -485,6 +511,7 @@ function seed(): {
     pricing: DEFAULT_PRICING,
     genres: [],
     aiPolicy: 'open',
+    payoutToken: 'USDC',
     sold: [],
   }
   return { playlists: new Map([[demo.id, demo]]), receipts: new Map(), waitlist: new Map() }
@@ -716,6 +743,7 @@ type PlaylistRow = {
   review_price: string | null
   genres: string[] | null
   ai_policy: string | null
+  payout_token: string | null
 }
 
 type SpotRow = {
@@ -752,6 +780,26 @@ type SpotRow = {
   artist_rated_at: string | null
   ai_usage: string | null
   complaint: ComplaintRow | null
+  payout: PayoutRow | null
+}
+
+type PayoutRow = {
+  token: Payout['token']
+  status: Payout['status']
+  usdc_in: string | null
+  amount_out: string | null
+  min_out: string | null
+  reason: string | null
+}
+
+function toPayout(row: PayoutRow | null | undefined): Payout | null {
+  if (!row) return null
+  return { token: row.token, status: row.status, usdcIn: row.usdc_in, amountOut: row.amount_out, minOut: row.min_out, reason: row.reason }
+}
+
+function fromPayout(p: Payout | null): PayoutRow | null {
+  if (!p) return null
+  return { token: p.token, status: p.status, usdc_in: p.usdcIn, amount_out: p.amountOut, min_out: p.minOut, reason: p.reason }
 }
 
 type ComplaintRow = {
@@ -855,6 +903,8 @@ function toSold(row: SpotRow): SoldSpot {
     aiUsage: (row.ai_usage ?? 'not_stated') as AiUsage,
     // Absent before migration 006 ran: read as "no complaint".
     complaint: toComplaint(row.complaint),
+    // Absent before migration 007 ran: read as "not recorded".
+    payout: toPayout(row.payout),
   }
 }
 
@@ -892,6 +942,7 @@ function toPlaylist(row: PlaylistRow, sold: SoldSpot[]): Playlist {
     pricing: pricingFromRow(row.review_price),
     genres: row.genres ?? [],
     aiPolicy: (row.ai_policy ?? 'open') as AiPolicy,
+    payoutToken: isPayoutToken(row.payout_token) ? row.payout_token : 'USDC',
     sold: [...sold].sort((a, b) => a.spot - b.spot),
   }
 }
@@ -1029,6 +1080,7 @@ const postgres = {
     if (patch.artistRating !== undefined) row.artist_rating = patch.artistRating
     if (patch.artistRatedAt !== undefined) row.artist_rated_at = patch.artistRatedAt
     if (patch.complaint !== undefined) row.complaint = fromComplaint(patch.complaint)
+    if (patch.payout !== undefined) row.payout = fromPayout(patch.payout)
     const { error } = await db().from('spots').update(row).eq('id', receiptId)
     if (error) throw new Error(`updateSubmission: ${error.message}`)
     if (patch.status !== undefined) {
@@ -1065,6 +1117,7 @@ const postgres = {
     if (patch.pricing !== undefined) row.review_price = patch.pricing.reviewPrice
     if (patch.genres !== undefined) row.genres = patch.genres
     if (patch.aiPolicy !== undefined) row.ai_policy = patch.aiPolicy
+    if (patch.payoutToken !== undefined) row.payout_token = patch.payoutToken
     if (patch.cycleStartedAt !== undefined) row.cycle_started_at = patch.cycleStartedAt
     const { error } = await db().from('playlists').update(row).eq('id', id)
     if (error) throw new Error(`updatePlaylist: ${error.message}`)

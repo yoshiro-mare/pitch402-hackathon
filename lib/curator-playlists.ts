@@ -21,6 +21,9 @@ export function serializeCuratorPlaylist(base: string, p: Playlist) {
     slots_remaining: spotsRemaining(p),
     spots_remaining: spotsRemaining(p),
     payout_wallet: p.curatorWallet,
+    // What the curator is paid in. ETH and WETH are swapped from USDC through Uniswap
+    // when the decision is paid; if the swap cannot meet its minimum, USDC is paid.
+    payout_token: p.payoutToken,
     pricing: serializePricing(p.pricing),
     genres: p.genres,
     ai_policy: serializeAiPolicy(p.aiPolicy),

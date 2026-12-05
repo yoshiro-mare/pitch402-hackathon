@@ -34,7 +34,7 @@ Product rules and the SubmitHub/Groover benchmark: [REVIEWS.md](REVIEWS.md). Mon
   slots, submissions,  wallet (viem)            read playlist for the kept check)
   curators, waitlist         │
                              ▼
-                 PitchEscrow v3 on Base Sepolia (eip155:84532), USDC
+                 PitchEscrow v4 on Base Sepolia (eip155:84532), USDC; Uniswap at the edges
                  open → decide(accepted, feedbackHash) | cancel | refund
 ```
 
@@ -108,7 +108,7 @@ Followers is the one audience number, and it comes straight from the API.
 
 | Piece | State |
 |---|---|
-| PitchEscrow v3 | 102 Foundry tests including invariants; deployed to Base Sepolia (see [ESCROW.md](ESCROW.md#deployments)) |
+| PitchEscrow v4 | 148 Foundry tests including invariants, plus 5 fork tests against Base Sepolia Uniswap pools; deployed to Base Sepolia (see [ESCROW.md](ESCROW.md#deployments), [UNISWAP.md](UNISWAP.md)) |
 | x402 payments | Live on Base Sepolia through the self-hosted facilitator; real USDC payments settled into escrow in v2 |
 | Spotify write | Live: tracks added to the demo curator's real playlist in v2 |
 | Persistence | Supabase in production; migrations 002–005 |

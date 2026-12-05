@@ -16,7 +16,7 @@ cancel / expiry ─────────────────────�
 | Side | What it does | Status |
 |---|---|---|
 | **Pay with what you hold** (artist or agent) | A quote can carry a ready Uniswap swap that turns the buyer's ETH into exactly the USDC the review is missing | Live |
-| **Get paid in what you want** (curator) | The escrow swaps the curator's share into ETH or WETH when the decision is paid; any failure pays USDC instead | Contract built and tested; deploying |
+| **Get paid in what you want** (curator) | The escrow swaps the curator's share into ETH or WETH when the decision is paid; any failure pays USDC instead | Live on PitchEscrow v4 [`0x2997…5997`](https://sepolia.basescan.org/address/0x299746f107AB720EF2409fD413AC349Bf9D65997) |
 
 ## Pay with what you hold
 
@@ -78,6 +78,29 @@ Reported in [FEEDBACK.md](../FEEDBACK.md). The response says which route was use
 
 ## Get paid in what you want
 
+A curator picks **Get paid in** on their playlist in `/curator` (USDC, ETH or WETH), or sends
+`PATCH /api/v1/curator/playlists/{id} {"payout_token": "ETH"}`. An agent key may set it: the money
+still goes to the same payout wallet. It applies to every decision from then on.
+
+When the curator decides ([lib/review.ts](../lib/review.ts), `decide` and `planPayout`), the server:
+
+1. reads the fee rate fixed onchain when the review opened, and computes the curator's share;
+2. builds a Universal Router swap of exactly that share, with `minOut` = QuoterV2's quote less 2%
+   ([lib/uniswap-router.ts](../lib/uniswap-router.ts), `buildPayoutSwap`): `V3_SWAP_EXACT_IN` paid by
+   the escrow through its just-in-time Permit2 allowance, then `UNWRAP_WETH` to the curator for ETH;
+3. calls `decideWithSwap` with an explicit gas limit of 800k
+   ([lib/escrow.ts](../lib/escrow.ts), `decideReviewWithSwap`). Estimating gas would be wrong here: the
+   contract pays USDC when the swap runs out of gas, so the smallest gas that "succeeds" is the fallback;
+4. reads `CuratorPaidInToken` or `PayoutSwapFailed` from the receipt and records it on the submission
+   (`escrow.payout`: `token_chosen`, `status` `swapped` / `fell_back` / `usdc`, `amount_out_atomic`).
+
+If the swap cannot even be built (QuoterV2 unreachable, say), the curator is paid in USDC with plain
+`decide`, and the reason is recorded. A decision never waits on a swap.
+
+The payout swap is built by the server, not the Trading API: the escrow contract is the swapper, and a
+contract cannot sign the Permit2 permit the API's default flow asks for ([FEEDBACK.md](../FEEDBACK.md)
+#2); the API was also not routing Base Sepolia at the time (#1).
+
 PitchEscrow v4 ([contracts/src/PitchEscrow.sol](../contracts/src/PitchEscrow.sol)) adds
 `decideWithSwap(id, accepted, feedbackHash, PayoutSwap{tokenOut, minOut, routerCalldata})`.
 
@@ -92,6 +115,12 @@ If any check fails or the router reverts, the curator is paid the full share in 
 `decide` would, and `PayoutSwapFailed` is emitted. A swap can never block, delay or shrink a payout.
 `ReviewDecided` keeps its v3 signature, so the public curator record and the feedback-hash checks read
 v4 like v3; `CuratorPaidInToken(id, curator, tokenOut, usdcIn, amountOut)` records the swap.
+
+Verified on a fork of Base Sepolia against the deployed v4: a 2 USDC review opened, the server's
+`buildPayoutSwap` built the calldata, and `decideWithSwap` paid the curator exactly the quoted
+550,810,012,266,353 wei of ETH, 0.2 USDC fee to the fee recipient, escrow back to 0, events
+`ReviewDecided` then `CuratorPaidInToken`. A second review with an unreachable `minOut` paid the
+curator 1.8 USDC instead (`PayoutSwapFailed`).
 
 Tests: 148 Foundry tests (unit, fuzz, and invariants with a router that misbehaves at random) and 5
 fork tests against Base Sepolia, including the curator paid in native ETH through Universal Router

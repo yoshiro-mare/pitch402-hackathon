@@ -302,12 +302,22 @@ export const TRUST_MIN_KEPT_SAMPLE = 5
 
 /**
  * PitchEscrow v3 (pay for a decision), deployed to Base Sepolia on 2026-12-05.
- * PITCH402_ESCROW_ADDRESS must equal this, or buys answer 503 escrow_not_v3
- * (lib/escrow.ts escrowVersionMismatch) rather than open reviews that the v2
- * contract could never decide. See docs/ESCROW.md.
+ * Pay-for-decision reviews start here; v4 keeps the same rules.
  */
 export const ESCROW_V3_ADDRESS = '0x36fC2842515CC3C57c4BcAd3F643bd48D1F1596b'
 export const ESCROW_V3_FROM = '2026-12-05'
+
+/**
+ * PitchEscrow v4: v3 plus `decideWithSwap`, which pays the curator's share in
+ * the token they chose through Uniswap and falls back to USDC on any failure
+ * (docs/UNISWAP.md). Deployed 2026-12-05 in tx
+ * 0xd6463f81ca46baebebd481321982eabc30d539e3cb9b44f3f9af5840006bfa09.
+ * PITCH402_ESCROW_ADDRESS must equal this, or buys answer 503 escrow_not_current
+ * (lib/escrow.ts escrowVersionMismatch) rather than open reviews on a contract
+ * this server no longer decides on. See docs/ESCROW.md.
+ */
+export const ESCROW_V4_ADDRESS = '0x299746f107AB720EF2409fD413AC349Bf9D65997'
+export const ESCROW_V4_FROM = '2026-12-05'
 
 /**
  * Every PitchEscrow deployment that has held reviews, newest first, so anyone
@@ -315,11 +325,21 @@ export const ESCROW_V3_FROM = '2026-12-05'
  */
 export const ESCROW_DEPLOYMENTS = [
   {
+    address: ESCROW_V4_ADDRESS,
+    version: 4,
+    fee_bps: 1000,
+    from: ESCROW_V4_FROM,
+    note: 'current. v3 rules, plus the curator may be paid in ETH or WETH through Uniswap (CuratorPaidInToken), with USDC on any failure (PayoutSwapFailed)',
+    paid_event: 'ReviewDecided(bytes32 indexed id, address indexed curator, bool indexed accepted, bytes32 feedbackHash, uint96 curatorAmount, uint96 fee)',
+    refunded_event: 'ReviewRefunded(bytes32 indexed id, address indexed artist, uint96 amount, uint8 reason)  // 0 cancelled, 1 expired',
+  },
+  {
     address: ESCROW_V3_ADDRESS,
     version: 3,
     fee_bps: 1000,
     from: ESCROW_V3_FROM,
-    note: 'current. The curator is paid for a valid decision, accept or decline; a 10% platform fee is taken on payout',
+    until: ESCROW_V4_FROM,
+    note: 'v3, retired. The curator is paid for a valid decision, accept or decline, in USDC; every review on it is closed',
     paid_event: 'ReviewDecided(bytes32 indexed id, address indexed curator, bool indexed accepted, bytes32 feedbackHash, uint96 curatorAmount, uint96 fee)',
     refunded_event: 'ReviewRefunded(bytes32 indexed id, address indexed artist, uint96 amount, uint8 reason)  // 0 cancelled, 1 expired',
   },
@@ -378,6 +398,17 @@ export const PAY_WITH_TOKENS = {
   ETH: { symbol: 'ETH', address: NATIVE_TOKEN, decimals: 18 },
 } as const
 export type PayWithSymbol = keyof typeof PAY_WITH_TOKENS
+
+/**
+ * What a curator can be paid in, per playlist. USDC is paid by `decide`; the
+ * others by `decideWithSwap` through Uniswap, which pays USDC instead if the
+ * swap cannot meet its minimum. The platform fee is always USDC.
+ */
+export const PAYOUT_TOKENS = ['USDC', 'ETH', 'WETH'] as const
+export type PayoutToken = (typeof PAYOUT_TOKENS)[number]
+export function isPayoutToken(value: unknown): value is PayoutToken {
+  return typeof value === 'string' && (PAYOUT_TOKENS as readonly string[]).includes(value)
+}
 
 /** Where a review pays out when the playlist has no wallet of its own. */
 export const DEFAULT_CURATOR_WALLET = process.env.PITCH402_CURATOR_WALLET?.trim() || null

@@ -3,7 +3,7 @@ import { baseUrl, error, json } from '@/lib/http'
 import { canManage, notYourPlaylist, requireCurator } from '@/lib/curator'
 import { parseName, parseWallet, serializeCuratorPlaylist } from '@/lib/curator-playlists'
 import { parseReviewPrice } from '@/lib/pricing'
-import { AI_POLICIES } from '@/config/pitch402.config'
+import { AI_POLICIES, PAYOUT_TOKENS, isPayoutToken } from '@/config/pitch402.config'
 import { isAiPolicy, parseGenres } from '@/lib/listing'
 import { getPlaylist, listWaitlist, updatePlaylist, type PlaylistPatch, type WaitlistEntry } from '@/lib/store'
 
@@ -57,7 +57,8 @@ function curatorWaitlistView(e: WaitlistEntry) {
  *     "review_price": "2",                    // USDC per review, one flat price
  *     "genres": ["indie pop", "lo-fi"],       // at most 5
  *     "ai_policy": "disclosed",               // open | disclosed | no_generated | no_ai
- *     "payout_wallet": "0x..." }              // wallet session only
+ *     "payout_wallet": "0x...",               // wallet session only
+ *     "payout_token": "ETH" }                 // USDC | ETH | WETH, via Uniswap (docs/UNISWAP.md)
  *
  * A new price applies to the next quote. Paid submissions keep the price they
  * paid. An agent key may change everything but the payout wallet.
@@ -107,14 +108,23 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if ('error' in wallet) return error(400, 'invalid_payout_wallet', wallet.error)
     patch.curatorWallet = wallet.wallet
   }
+  if (body.payout_token !== undefined) {
+    // An agent key may set it: the money still goes to the same payout wallet,
+    // only in a different, allowlisted token, with a minimum enforced onchain.
+    const token = typeof body.payout_token === 'string' ? body.payout_token.toUpperCase() : body.payout_token
+    if (!isPayoutToken(token)) {
+      return error(400, 'invalid_payout_token', `payout_token must be one of ${PAYOUT_TOKENS.join(', ')}`, { got: body.payout_token })
+    }
+    patch.payoutToken = token
+  }
   if (Object.keys(patch).length === 0) {
-    return error(400, 'nothing_to_change', 'Send at least one of name, review_price, genres, ai_policy, payout_wallet.')
+    return error(400, 'nothing_to_change', 'Send at least one of name, review_price, genres, ai_policy, payout_wallet, payout_token.')
   }
 
   const updated = await updatePlaylist(playlist.id, patch)
   if (!updated) return error(404, 'playlist_not_found', `no playlist with id "${playlist.id}"`)
   return json({
     ...serializeCuratorPlaylist(baseUrl(req), updated),
-    note: 'New prices apply to the next quote. Paid submissions keep the price they paid; open reviews keep their payout wallet.',
+    note: 'New prices apply to the next quote. Paid submissions keep the price they paid; open reviews keep their payout wallet. The payout token applies to every decision from now on, open reviews included.',
   })
 }

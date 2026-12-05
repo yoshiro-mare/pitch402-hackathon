@@ -65,6 +65,23 @@ which needs four things a credit marketplace cannot give it:
 The same pattern (escrow, a deadline, a hashed written decision, a signed rating) fits any paid human
 review an agent might buy.
 
+## Uniswap integration
+
+Pitch402 prices and escrows every review in USDC. Uniswap sits at both edges, so neither side has to
+hold USDC: an agent holding ETH can still pay, and a curator can be paid in ETH or WETH. Full design and
+evidence: [docs/UNISWAP.md](docs/UNISWAP.md). Feedback to Uniswap: [FEEDBACK.md](FEEDBACK.md).
+
+| What | Where |
+|---|---|
+| Curator payout swap, onchain: `decideWithSwap` checks outcomes, not calldata (USDC spent ≤ share, curator got ≥ `minOut`, held funds untouched, approvals reset), and pays USDC on any failure | [contracts/src/PitchEscrow.sol:240](contracts/src/PitchEscrow.sol#L240) (`decideWithSwap`), [:279](contracts/src/PitchEscrow.sol#L279) (`executePayoutSwap`, checks at [:309](contracts/src/PitchEscrow.sol#L309), [:315](contracts/src/PitchEscrow.sol#L315), [:318](contracts/src/PitchEscrow.sol#L318)) |
+| Deployed v4, Base Sepolia, with Universal Router 2.1.2 and Permit2 | [`0x2997…5997`](https://sepolia.basescan.org/address/0x299746f107AB720EF2409fD413AC349Bf9D65997) |
+| Fork tests against real Base Sepolia pools: curator paid in native ETH through Universal Router, in WETH through SwapRouter02, fallback when the minimum is not met | [contracts/test/PitchEscrow.fork.t.sol:148](contracts/test/PitchEscrow.fork.t.sol#L148), [:175](contracts/test/PitchEscrow.fork.t.sol#L175), [:211](contracts/test/PitchEscrow.fork.t.sol#L211) |
+| Uniswap Trading API client: `EXACT_OUTPUT` quote, `/swap`, router address check, `x-agent-info` | [lib/uniswap.ts:138](lib/uniswap.ts#L138) (`fundingPlan`), [:214](lib/uniswap.ts#L214) (`tradingApiFunding`) |
+| Universal Router calldata from QuoterV2, for funding (`WRAP_ETH`, `V3_SWAP_EXACT_OUT`, `UNWRAP_WETH`) and payouts (`V3_SWAP_EXACT_IN`, `UNWRAP_WETH`) | [lib/uniswap-router.ts:58](lib/uniswap-router.ts#L58), [:96](lib/uniswap-router.ts#L96) |
+| Quote with `?pay_with=ETH&payer=0x…` returns the swap | [app/api/v1/playlists/[id]/quote/route.ts:229](app/api/v1/playlists/%5Bid%5D/quote/route.ts#L229) |
+| Decision pays the curator in their token | [lib/review.ts:231](lib/review.ts#L231), [:271](lib/review.ts#L271) (`planPayout`), [lib/escrow.ts:310](lib/escrow.ts#L310) |
+| Agent swaps, then pays the 402, with its wallet policy limited to the Universal Router | [agent/buy-spot.ts:150](agent/buy-spot.ts#L150), [agent/allow-uniswap.ts](agent/allow-uniswap.ts) |
+
 ## What changed in v3
 
 The first two versions sold placements: v1 sold numbered playlist spots outright, and v2 paid the curator
@@ -96,7 +113,7 @@ The main values:
 
 | Variable | What |
 |---|---|
-| `PITCH402_ESCROW_ADDRESS` | The PitchEscrow v3 contract on Base Sepolia. Buyers pay this address |
+| `PITCH402_ESCROW_ADDRESS` | The PitchEscrow v4 contract on Base Sepolia (`0x299746f107AB720EF2409fD413AC349Bf9D65997`). Buyers pay this address |
 | `ESCROW_OPERATOR_PRIVATE_KEY` | The operator key that opens reviews and submits decisions. Server only |
 | `X402_FACILITATOR=self` | Settle x402 payments in-process with the operator wallet (see [ESCROW.md](docs/ESCROW.md#settlement)) |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Persistence. Required on Vercel |
@@ -195,7 +212,7 @@ No mainnet. No token.
 
 | Suite | What it proves | Run |
 |---|---|---|
-| Contracts | 102 unit, fuzz and invariant tests for PitchEscrow: decide pays either way, cancel and refund, deadlines, fee math, access control, the contract never pays out more than it holds | `npm run test:contracts` |
+| Contracts | 148 unit, fuzz and invariant tests for PitchEscrow: decide pays either way, cancel and refund, deadlines, fee math, access control, Uniswap payouts against misbehaving routers, the contract never pays out more than it holds. Plus 5 fork tests against Base Sepolia's real Uniswap pools (need `BASE_SEPOLIA_RPC_URL`) | `npm run test:contracts` |
 | Typecheck and build | The app compiles and builds | `npx tsc --noEmit && npx next build` |
 | Feedback | Decision rules (20-word declines, fit ratings), the feedback hash, and the signed rating message | `npm run test:feedback` |
 | Trust | Counting rules, thresholds, feedback average, kept share, and that money always balances | `npm run test:trust` |

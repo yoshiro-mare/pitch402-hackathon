@@ -34,18 +34,20 @@ Decisions (2026-12-05, by the project owner):
 
 | Version | Address (Base Sepolia) | Paid out on | Status |
 |---|---|---|---|
-| v3 | [`0x36fC2842515CC3C57c4BcAd3F643bd48D1F1596b`](https://sepolia.basescan.org/address/0x36fC2842515CC3C57c4BcAd3F643bd48D1F1596b), deployed 2026-12-05 | `decide`, accept or decline | Current |
+| v4 | [`0x299746f107AB720EF2409fD413AC349Bf9D65997`](https://sepolia.basescan.org/address/0x299746f107AB720EF2409fD413AC349Bf9D65997), deployed 2026-12-05 ([tx](https://sepolia.basescan.org/tx/0xd6463f81ca46baebebd481321982eabc30d539e3cb9b44f3f9af5840006bfa09)) | `decide`, or `decideWithSwap` to pay the curator in ETH or WETH through Uniswap ([UNISWAP.md](UNISWAP.md)) | Current |
+| v3 | [`0x36fC2842515CC3C57c4BcAd3F643bd48D1F1596b`](https://sepolia.basescan.org/address/0x36fC2842515CC3C57c4BcAd3F643bd48D1F1596b), deployed 2026-12-05 | `decide`, accept or decline | Retired. No review was open when the server switched |
 | v2 | [`0x80E20fCa66bd62E5872d98109715260993EDdb13`](https://sepolia.basescan.org/address/0x80E20fCa66bd62E5872d98109715260993EDdb13) | `release` after a verified placement | Retired. No review was open when the server switched |
 | v1 | [`0x3511608cf001a4391c70aa8454b81193247fdaA0`](https://sepolia.basescan.org/address/0x3511608cf001a4391c70aa8454b81193247fdaA0) | `release`, no fee | Retired |
 
 Every deployment stays listed in `ESCROW_DEPLOYMENTS`, with the name of its paid and refunded events, so
 the public curator record can still be checked against older reviews.
 
-Source and tests are in [contracts/](../contracts) (102 Foundry tests, including invariant tests that the
+Source and tests are in [contracts/](../contracts) (148 Foundry tests, plus 5 fork tests against Base Sepolia's Uniswap pools, including invariant tests that the
 contract never pays out more than it holds). Deploy with
 `cd contracts && forge script script/Deploy.s.sol --rpc-url base_sepolia --broadcast`, with
 `DEPLOYER_PRIVATE_KEY`, `ESCROW_OWNER` and `ESCROW_OPERATOR` in the environment, plus optional
-`ESCROW_FEE_BPS` (default 1000) and `ESCROW_FEE_RECIPIENT` (default the owner). Then set
+`ESCROW_FEE_BPS` (default 1000), `ESCROW_FEE_RECIPIENT` (default the owner), `ESCROW_SWAP_ROUTER` (default
+Uniswap Universal Router 2.1.2) and `ESCROW_PERMIT2` (default Permit2). Then set
 `PITCH402_ESCROW_ADDRESS` on the server.
 
 ## The contract
@@ -53,6 +55,7 @@ contract never pays out more than it holds). Deploy with
 ```solidity
 open(id, artist, curator, amount, deadline)   // operator: allocate a settled x402 payment to a review
 decide(id, accepted, feedbackHash)            // operator, until the deadline: pay the curator, either way
+decideWithSwap(id, accepted, feedbackHash, s) // v4, operator: the same, with the curator's share swapped on Uniswap; USDC on any failure
 cancel(id)                                    // the review's curator or the operator: refund in full
 refund(id)                                    // anyone, after the deadline: refund in full
 ```

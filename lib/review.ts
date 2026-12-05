@@ -32,6 +32,7 @@ import {
   EscrowError,
   cancelReview,
   decideReview,
+  decideReviewWithSwap,
   escrowEnabled,
   escrowId,
   explorerTx,
@@ -53,7 +54,8 @@ import {
   ratingMessage,
   type DecisionInput,
 } from '@/lib/feedback'
-import { payoutSplit, type Fee } from '@/lib/fees'
+import { feeFor, payoutSplit, type Fee } from '@/lib/fees'
+import { buildPayoutSwap } from '@/lib/uniswap-router'
 import { placeTrack, serializePlacement } from '@/lib/placement'
 import { SpotifyError, serializeTrack, type SpotifyTrack } from '@/lib/spotify'
 import {
@@ -64,6 +66,7 @@ import {
   playlistIdsForCurator,
   updateSubmission,
   type Playlist,
+  type Payout,
   type Receipt,
   type SubmissionPatch,
 } from '@/lib/store'
@@ -217,9 +220,26 @@ async function decide(playlist: Playlist, receipt: Receipt, d: DecisionInput) {
 
   const hash = feedbackHash(receipt.id, d)
   let tx: string | null = null
+  let payout: Payout | null = null
   if (escrowEnabled()) {
+    // The curator chose ETH or WETH: build the Uniswap swap of their share
+    // first. If it cannot be built, they are paid in USDC as usual and the
+    // reason is recorded; the decision never waits on a swap.
+    const plan = playlist.payoutToken === 'USDC' ? null : await planPayout(receipt, playlist.payoutToken)
     try {
-      tx = await decideReview(receipt.id, d.accepted, hash)
+      if (plan && 'swap' in plan) {
+        const r = await decideReviewWithSwap(receipt.id, d.accepted, hash, plan.swap)
+        tx = r.hash
+        payout =
+          r.outcome.status === 'swapped'
+            ? { token: plan.token, status: 'swapped', usdcIn: r.outcome.usdcIn, amountOut: r.outcome.amountOut, minOut: plan.swap.minOut.toString(), reason: null }
+            : { token: plan.token, status: 'fell_back', usdcIn: plan.usdcIn, amountOut: null, minOut: plan.swap.minOut.toString(), reason: r.outcome.reason }
+      } else {
+        tx = await decideReview(receipt.id, d.accepted, hash)
+        payout = plan
+          ? { token: plan.token, status: 'fell_back', usdcIn: null, amountOut: null, minOut: null, reason: plan.error }
+          : { token: 'USDC', status: 'usdc', usdcIn: null, amountOut: null, minOut: null, reason: null }
+      }
     } catch (err) {
       throw new ReviewError(502, 'escrow_decide_failed', 'Could not record the decision onchain. Nothing changed; retry.', {
         detail: describe(err),
@@ -229,6 +249,7 @@ async function decide(playlist: Playlist, receipt: Receipt, d: DecisionInput) {
   await update(receipt, {
     status: d.accepted ? 'accepted' : 'declined',
     escrowCloseTx: tx,
+    payout,
     decidedAt: new Date().toISOString(),
     statusReason: null,
     feedback: { accepted: d.accepted, text: d.text, fitRating: d.fitRating, hash },
@@ -238,6 +259,36 @@ async function decide(playlist: Playlist, receipt: Receipt, d: DecisionInput) {
   // never undoes the decision, which was paid for.
   if (d.accepted) await placeTrack(playlist, receipt)
   return { decided: true, accepted: d.accepted, feedback_hash: hash }
+}
+
+/**
+ * The Uniswap swap for a curator paid in ETH or WETH (escrow v4
+ * decideWithSwap): exactly the curator's share, after the fee rate fixed onchain
+ * when the review opened, from the escrow to the curator, with a minimum
+ * output from QuoterV2 less slippage. The contract checks the outcome itself
+ * and pays USDC if the minimum is not met.
+ */
+async function planPayout(
+  receipt: Receipt,
+  token: 'ETH' | 'WETH',
+): Promise<
+  | { token: 'ETH' | 'WETH'; usdcIn: string; swap: { tokenOut: Address; minOut: bigint; routerCalldata: Hex } }
+  | { token: 'ETH' | 'WETH'; error: string }
+> {
+  if (!receipt.curatorWallet) return { token, error: 'no curator wallet' }
+  try {
+    const fee = await feeFor(receipt)
+    const amount = BigInt(receipt.amountAtomic)
+    const share = amount - (amount * BigInt(fee.bps)) / BigInt(10_000)
+    const built = await buildPayoutSwap(receipt.curatorWallet as Address, share, token)
+    return {
+      token,
+      usdcIn: share.toString(),
+      swap: { tokenOut: built.tokenOut, minOut: built.minOut, routerCalldata: built.routerCalldata },
+    }
+  } catch (err) {
+    return { token, error: `could not build the Uniswap payout: ${describe(err)}` }
+  }
 }
 
 function parsed(accepted: boolean, body: Record<string, unknown>): DecisionInput {
@@ -694,6 +745,18 @@ export function serializeSubmission(base: string, receipt: Receipt, playlist: Pl
       open_tx_url: receipt.escrowOpenTx?.startsWith('0x') ? explorerTx(receipt.escrowOpenTx) : null,
       close_tx: receipt.escrowCloseTx,
       close_tx_url: explorerTx(receipt.escrowCloseTx),
+      // How the curator was paid: USDC, or the token they chose through Uniswap (docs/UNISWAP.md).
+      payout: receipt.payout
+        ? {
+            token_chosen: receipt.payout.token,
+            status: receipt.payout.status,
+            paid_in: receipt.payout.status === 'swapped' ? receipt.payout.token : 'USDC',
+            usdc_in_atomic: receipt.payout.usdcIn,
+            amount_out_atomic: receipt.payout.amountOut,
+            min_out_atomic: receipt.payout.minOut,
+            reason: receipt.payout.reason,
+          }
+        : null,
       note: 'The curator is paid when they decide, accept or decline. After the deadline with no decision, anyone can call refund(review_id) on the contract to return the money to refund_to.',
     },
     added_at: receipt.addedAt,

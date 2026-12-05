@@ -139,7 +139,8 @@ own agent. Dashboard: ${base}/curator
 - POST ${base}/api/v1/submissions/{id}/accept   { "note": "...", "fit_rating"?: 1-5 }  paid; adds the track
 - POST ${base}/api/v1/submissions/{id}/reject   { "feedback": "...", "fit_rating": 1-5 }  paid
 - POST ${base}/api/v1/submissions/{id}/cancel   { "reason"? }  pass without reviewing; refunds the artist
-- PATCH ${base}/api/v1/curator/playlists/{id}   { "review_price", "genres", "ai_policy", "name", "payout_wallet" }
+- PATCH ${base}/api/v1/curator/playlists/{id}   { "review_price", "genres", "ai_policy", "name", "payout_wallet", "payout_token": "USDC|ETH|WETH" }
+  (ETH/WETH: the curator's share is swapped on Uniswap at payout by PitchEscrow v4; USDC if the swap cannot meet its minimum)
 - GET ${base}/api/v1/curator/spotify/connect?playlist={id}   (once per playlist)
 
 ## Start here

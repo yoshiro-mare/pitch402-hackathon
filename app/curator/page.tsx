@@ -70,6 +70,8 @@ type CuratorPlaylist = Listing & {
   slots_remaining?: number
   spots_remaining: number
   payout_wallet: string | null
+  /** USDC, or ETH / WETH swapped through Uniswap at payout. Absent on servers before v4. */
+  payout_token?: string
   pricing: { review_price: string; currency: string; note: string }
   genres: string[]
   ai_policy: { policy: string; note: string }
@@ -720,11 +722,18 @@ const AI_POLICY_TEXT: Record<string, string> = {
   no_ai: 'No AI: human-made tracks only',
 }
 
+const PAYOUT_TOKEN_TEXT: Record<string, string> = {
+  USDC: 'USDC (no swap)',
+  ETH: 'ETH, swapped on Uniswap',
+  WETH: 'WETH, swapped on Uniswap',
+}
+
 function PlaylistCard({ playlist: p, token, busy, run }: { playlist: CuratorPlaylist; token: string; busy: string | null; run: Run }) {
   const [price, setPrice] = useState(p.pricing.review_price)
   const [genres, setGenres] = useState(p.genres.join(', '))
   const [policy, setPolicy] = useState(p.ai_policy.policy)
   const [wallet, setWallet] = useState(p.payout_wallet ?? '')
+  const [payoutToken, setPayoutToken] = useState(p.payout_token ?? 'USDC')
 
   return (
     <Panel>
@@ -806,9 +815,26 @@ function PlaylistCard({ playlist: p, token, busy, run }: { playlist: CuratorPlay
           </Field>
         </div>
 
-        <Field label="Payout wallet · where every decision pays" style={{ marginTop: 18, maxWidth: 520 }}>
-          <input className="ui-input" style={inputStyle} value={wallet} onChange={(e) => setWallet(e.target.value)} />
-        </Field>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(200px,1fr))', gap: 12, marginTop: 18 }}>
+          <Field label="Payout wallet · where every decision pays" style={{ gridColumn: 'span 2', minWidth: 0 }}>
+            <input className="ui-input" style={inputStyle} value={wallet} onChange={(e) => setWallet(e.target.value)} />
+          </Field>
+          <Field label="Get paid in">
+            <select className="ui-input" style={inputStyle} value={payoutToken} onChange={(e) => setPayoutToken(e.target.value)}>
+              {Object.entries(PAYOUT_TOKEN_TEXT).map(([value, text]) => (
+                <option key={value} value={value}>
+                  {text}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </div>
+        {payoutToken !== 'USDC' ? (
+          <div style={{ font: `11px ${MONO}`, color: MUTED, marginTop: 8, maxWidth: 640, lineHeight: 1.6 }}>
+            Your share is swapped from USDC to {payoutToken} on Uniswap when you decide, at no less than the quoted price minus 2%. If the swap
+            can&rsquo;t meet that, you&rsquo;re paid in USDC instead. The 10% fee and artist refunds stay in USDC. Testnet prices.
+          </div>
+        ) : null}
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', marginTop: 18 }}>
           <button
@@ -825,6 +851,7 @@ function PlaylistCard({ playlist: p, token, busy, run }: { playlist: CuratorPlay
                   ai_policy: policy,
                 }
                 if (wallet && wallet !== p.payout_wallet) body.payout_wallet = wallet
+                if (payoutToken !== (p.payout_token ?? 'USDC')) body.payout_token = payoutToken
                 await api(token, `/api/v1/curator/playlists/${p.id}`, { method: 'PATCH', body: JSON.stringify(body) })
                 return 'Saved. A new price applies to the next quote; paid reviews keep their price.'
               })

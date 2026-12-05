@@ -57,7 +57,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   const mismatch = escrowVersionMismatch()
   if (mismatch) {
     console.error(`[escrow] ${mismatch}`)
-    return error(503, 'escrow_not_v3', 'Reviews are paused while the server switches escrow contracts. Nothing was charged; try again shortly.')
+    return error(503, 'escrow_not_current', 'Reviews are paused while the server switches escrow contracts. Nothing was charged; try again shortly.')
   }
 
   const playlist = await getPlaylist(id)

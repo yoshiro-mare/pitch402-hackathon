@@ -2,6 +2,27 @@
 
 Written for: judges and reviewers of the Pitch402 submission.
 
+## Uniswap, part 2: curators paid in the token they choose (PitchEscrow v4)
+
+Decided with the project owner on 2026-12-05: deploy v4 now; the choice is per playlist, next to the
+payout wallet. Design and evidence: [docs/UNISWAP.md](docs/UNISWAP.md#get-paid-in-what-you-want).
+
+| Change | Why |
+|---|---|
+| **PitchEscrow v4** [`0x2997…5997`](https://sepolia.basescan.org/address/0x299746f107AB720EF2409fD413AC349Bf9D65997) ([deploy tx](https://sepolia.basescan.org/tx/0xd6463f81ca46baebebd481321982eabc30d539e3cb9b44f3f9af5840006bfa09)): `decideWithSwap(id, accepted, feedbackHash, {tokenOut, minOut, routerCalldata})`. Same checks, fee and `ReviewDecided` as `decide`; then the curator's share goes through Uniswap Universal Router 2.1.2 | A curator can be paid in ETH or WETH without Pitch402 holding their money or trusting a price feed |
+| The contract checks outcomes, not calldata: USDC spent ≤ the share, the curator's `tokenOut` balance rose by ≥ `minOut`, held funds untouched, every approval (Permit2's too) back to zero. Any failure pays the full share in USDC (`PayoutSwapFailed`), with 150k gas reserved for that | The calldata comes from a server and a router; the contract only has to be sure of what happened. A swap can never block, delay or shrink a payout |
+| `ReviewDecided` unchanged; new `CuratorPaidInToken(id, curator, tokenOut, usdcIn, amountOut)`. v3 retired with nothing open (0 in progress on production), listed in `ESCROW_DEPLOYMENTS` | The public curator record and the feedback-hash checks read v4 exactly like v3 |
+| 148 Foundry tests (46 new for swaps, with a router that overspends, underpays, reverts, burns gas, reenters, pays the wrong recipient; invariants with a randomly misbehaving router) and 5 fork tests against Base Sepolia's real pools | The new function moves money to a third-party contract; it is tested against every way that contract could misbehave, and against the real one |
+| **`payout_token`** per playlist (`USDC`, `ETH`, `WETH`): `PATCH /api/v1/curator/playlists/{id}`, a "Get paid in" select on `/curator`. Migration `007_uniswap_payouts.sql` | Where the payout wallet already lives. An agent key may set it: same wallet, allowlisted tokens, minimum enforced onchain |
+| **Decisions** ([lib/review.ts](lib/review.ts) `planPayout`, [lib/escrow.ts](lib/escrow.ts) `decideReviewWithSwap`): share from the fee fixed onchain at open, Universal Router calldata from QuoterV2 less 2%, explicit 800k gas, outcome read from the receipt's events and stored as `escrow.payout` on the submission | Gas is not estimated: estimation would find the cheaper fallback path and the swap would never run |
+| Receipt shows "paid as 0.000551 ETH via Uniswap", or that USDC was paid instead | Artists and curators see where the money went |
+| Buys answer `503 escrow_not_current` (was `escrow_not_v3`) unless `PITCH402_ESCROW_ADDRESS` is v4; `/api/v1/stats` reports v4 and lists v3 as an earlier contract | Same guard as the v3 switch: no review opens on a contract the server is not deciding on |
+
+Verified on a fork of Base Sepolia against the deployed v4: the server's own calldata paid the curator
+exactly the quoted 550,810,012,266,353 wei of ETH for a 1.8 USDC share (0.2 USDC fee, escrow back to
+0); an unreachable minimum paid 1.8 USDC instead. `test:trust`, `test:cycles`, `test:feedback` and
+`test:api` (pointed at v4) pass.
+
 ## Uniswap, part 1: pay with ETH
 
 Decided with the project owner on 2026-12-05, for the Uniswap prize (Continuity track). Full design:

@@ -46,7 +46,7 @@ contract PitchEscrowTest is Test {
     function setUp() public {
         vm.warp(1_750_000_000);
         usdc = new MockUSDC();
-        escrow = new PitchEscrow(IERC20(address(usdc)), owner, operator, FEE_BPS, feeRecipient);
+        escrow = new PitchEscrow(IERC20(address(usdc)), owner, operator, FEE_BPS, feeRecipient, address(0), address(0));
         deadline = uint40(block.timestamp + 72 hours);
     }
 
@@ -97,8 +97,8 @@ contract PitchEscrowTest is Test {
         assertEq(escrow.MAX_REVIEW_WINDOW(), 30 days);
     }
 
-    function test_version_isThree() public view {
-        assertEq(escrow.VERSION(), "3");
+    function test_version_isFour() public view {
+        assertEq(escrow.VERSION(), "4");
     }
 
     /// @dev Pins the enum numeric values the server and indexers decode.
@@ -114,37 +114,38 @@ contract PitchEscrowTest is Test {
     function test_constructor_emitsFeeUpdated() public {
         vm.expectEmit();
         emit FeeUpdated(FEE_BPS, feeRecipient);
-        new PitchEscrow(IERC20(address(usdc)), owner, operator, FEE_BPS, feeRecipient);
+        new PitchEscrow(IERC20(address(usdc)), owner, operator, FEE_BPS, feeRecipient, address(0), address(0));
     }
 
     function test_constructor_acceptsMaxFee() public {
-        PitchEscrow e = new PitchEscrow(IERC20(address(usdc)), owner, operator, 2000, feeRecipient);
+        PitchEscrow e =
+            new PitchEscrow(IERC20(address(usdc)), owner, operator, 2000, feeRecipient, address(0), address(0));
         assertEq(e.feeBps(), 2000);
     }
 
     function test_constructor_revertsAboveMaxFee() public {
         vm.expectRevert(abi.encodeWithSelector(PitchEscrow.FeeTooHigh.selector, uint16(2001)));
-        new PitchEscrow(IERC20(address(usdc)), owner, operator, 2001, feeRecipient);
+        new PitchEscrow(IERC20(address(usdc)), owner, operator, 2001, feeRecipient, address(0), address(0));
     }
 
     function test_constructor_revertsOnZeroFeeRecipient() public {
         vm.expectRevert(PitchEscrow.ZeroAddress.selector);
-        new PitchEscrow(IERC20(address(usdc)), owner, operator, FEE_BPS, address(0));
+        new PitchEscrow(IERC20(address(usdc)), owner, operator, FEE_BPS, address(0), address(0), address(0));
     }
 
     function test_constructor_revertsOnZeroUsdc() public {
         vm.expectRevert(PitchEscrow.ZeroAddress.selector);
-        new PitchEscrow(IERC20(address(0)), owner, operator, FEE_BPS, feeRecipient);
+        new PitchEscrow(IERC20(address(0)), owner, operator, FEE_BPS, feeRecipient, address(0), address(0));
     }
 
     function test_constructor_revertsOnZeroOperator() public {
         vm.expectRevert(PitchEscrow.ZeroAddress.selector);
-        new PitchEscrow(IERC20(address(usdc)), owner, address(0), FEE_BPS, feeRecipient);
+        new PitchEscrow(IERC20(address(usdc)), owner, address(0), FEE_BPS, feeRecipient, address(0), address(0));
     }
 
     function test_constructor_revertsOnZeroOwner() public {
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableInvalidOwner.selector, address(0)));
-        new PitchEscrow(IERC20(address(usdc)), address(0), operator, FEE_BPS, feeRecipient);
+        new PitchEscrow(IERC20(address(usdc)), address(0), operator, FEE_BPS, feeRecipient, address(0), address(0));
     }
 
     // ---------------------------------------------------------------- open
@@ -831,7 +832,8 @@ contract PitchEscrowTest is Test {
     /// @dev A USDC-blocklisted fee recipient blocks decide until the owner rotates it; funds are never stranded.
     function test_feeRecipient_blockedCanBeRotated() public {
         BlocklistUSDC bl = new BlocklistUSDC();
-        PitchEscrow e = new PitchEscrow(IERC20(address(bl)), owner, operator, FEE_BPS, feeRecipient);
+        PitchEscrow e =
+            new PitchEscrow(IERC20(address(bl)), owner, operator, FEE_BPS, feeRecipient, address(0), address(0));
         bl.mint(address(e), AMOUNT);
         vm.prank(operator);
         e.open(ID, artist, curator, AMOUNT, deadline);
@@ -856,7 +858,8 @@ contract PitchEscrowTest is Test {
     /// @dev A blocklisted curator blocks decide; the review can still be cancelled (artist refunded) or expire.
     function test_curatorBlocked_reviewCanStillBeCancelled() public {
         BlocklistUSDC bl = new BlocklistUSDC();
-        PitchEscrow e = new PitchEscrow(IERC20(address(bl)), owner, operator, FEE_BPS, feeRecipient);
+        PitchEscrow e =
+            new PitchEscrow(IERC20(address(bl)), owner, operator, FEE_BPS, feeRecipient, address(0), address(0));
         bl.mint(address(e), AMOUNT);
         vm.prank(operator);
         e.open(ID, artist, curator, AMOUNT, deadline);
@@ -969,7 +972,7 @@ contract PitchEscrowTest is Test {
 
     function _evilEscrowWithTwoReviews() internal returns (ReentrantToken evil, PitchEscrow e) {
         evil = new ReentrantToken();
-        e = new PitchEscrow(IERC20(address(evil)), owner, operator, FEE_BPS, feeRecipient);
+        e = new PitchEscrow(IERC20(address(evil)), owner, operator, FEE_BPS, feeRecipient, address(0), address(0));
         evil.mint(address(e), uint256(AMOUNT) * 2);
         vm.startPrank(operator);
         e.open(keccak256("a"), artist, curator, AMOUNT, deadline);
