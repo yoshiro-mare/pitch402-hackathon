@@ -2,6 +2,16 @@
 
 Written for: judges and reviewers of the Pitch402 submission.
 
+## Choose your wallet, and find the curator sign-in
+
+| Change | Why |
+|---|---|
+| **A wallet picker for buying a spot and for curator sign-in.** Installed browser wallets announce themselves (EIP-6963) and the site lists them: MetaMask, Rabby, Rainbow, Coinbase Wallet and any other that supports the standard. With one wallet installed it is used directly; with none, `window.ethereum` is the fallback. The last one used is listed first. | The site used `window.ethereum`, which belongs to whichever extension claims it. With Rabby installed, every sign-in and payment went to Rabby and MetaMask could not be chosen. |
+| **"Use another wallet"** under the buy button once a wallet is connected. | A buyer who connected the wrong wallet can switch without reloading. |
+| **"Curator sign-in" in the landing page header and "curators" in the footer**, both linking to `/curator`. | The curator dashboard existed but nothing on the site led to it. |
+
+Only browser-extension wallets are listed. Mobile wallets over WalletConnect are not supported yet.
+
 ## The fee shown by the API is read from the contract
 
 | Change | Why |

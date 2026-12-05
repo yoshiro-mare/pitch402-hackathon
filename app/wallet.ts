@@ -5,7 +5,7 @@
  *
  * Same protocol the headless agent speaks, different signer. The agent holds
  * its own key and signs unattended; here a person approves each signature in
- * MetaMask. Neither needs an account with us — the only difference is who
+ * their browser wallet. Neither needs an account with us — the only difference is who
  * clicks.
  *
  * Worth knowing: the signature is an EIP-3009 `transferWithAuthorization`, not
@@ -29,19 +29,73 @@ type Eip1193 = {
   removeListener?(event: string, handler: (...args: never[]) => void): void
 }
 
+/**
+ * Choosing a wallet: EIP-6963.
+ *
+ * `window.ethereum` holds whichever extension grabbed it last: with Rabby
+ * installed that is Rabby, and MetaMask, Rainbow or Coinbase Wallet cannot be
+ * reached. EIP-6963 has every installed wallet announce itself instead, so the
+ * buyer or curator picks one. `window.ethereum` stays the fallback for wallets
+ * that do not announce.
+ */
+export type WalletInfo = { uuid: string; name: string; icon: string; rdns: string }
+export type WalletOption = { info: WalletInfo; provider: Eip1193 }
+
+const announced = new Map<string, WalletOption>()
+let chosen: Eip1193 | null = null
+let picker: ((options: WalletOption[]) => Promise<WalletOption | null>) | null = null
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('eip6963:announceProvider', (event) => {
+    const detail = (event as CustomEvent<WalletOption>).detail
+    if (detail?.info && detail.provider) announced.set(detail.info.rdns || detail.info.uuid, detail)
+  })
+  window.dispatchEvent(new Event('eip6963:requestProvider'))
+}
+
+/** Every wallet that announced itself. Asks again, in case one loaded late. */
+export async function discoverWallets(): Promise<WalletOption[]> {
+  if (typeof window === 'undefined') return []
+  window.dispatchEvent(new Event('eip6963:requestProvider'))
+  await new Promise((r) => setTimeout(r, 60))
+  return [...announced.values()]
+}
+
+/** The WalletPicker component registers here; connect() asks it when there is a choice to make. */
+export function registerWalletPicker(fn: typeof picker): () => void {
+  picker = fn
+  return () => {
+    if (picker === fn) picker = null
+  }
+}
+
+/** The wallet chosen in this tab, else the legacy injected one. */
 export function injected(): Eip1193 | null {
   if (typeof window === 'undefined') return null
-  return (window as unknown as { ethereum?: Eip1193 }).ethereum ?? null
+  return chosen ?? (window as unknown as { ethereum?: Eip1193 }).ethereum ?? null
+}
+
+/** Pick the wallet to use: ask when more than one is installed. */
+async function chooseProvider(): Promise<Eip1193> {
+  const options = await discoverWallets()
+  if (options.length === 1) return options[0].provider
+  if (options.length > 1) {
+    if (!picker) return options[0].provider
+    const pick = await picker(options)
+    if (!pick) throw new WalletError('No wallet chosen.')
+    return pick.provider
+  }
+  const legacy = (window as unknown as { ethereum?: Eip1193 }).ethereum
+  if (!legacy) throw new WalletError('No browser wallet found. Install MetaMask, Rabby or Rainbow, or use the agent script.')
+  return legacy
 }
 
 export class WalletError extends Error {}
 
-/** Ask for accounts, then make sure we are on the only chain that settles. */
+/** Ask which wallet, ask it for an account, then make sure we are on the only chain that settles. */
 export async function connect(): Promise<Hex> {
-  const provider = injected()
-  if (!provider) {
-    throw new WalletError('No browser wallet found. Install MetaMask, or use the agent script.')
-  }
+  const provider = await chooseProvider()
+  chosen = provider
 
   const accounts = (await provider.request({ method: 'eth_requestAccounts' })) as Hex[]
   const address = accounts[0]

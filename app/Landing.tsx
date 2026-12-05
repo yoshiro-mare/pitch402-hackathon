@@ -139,6 +139,7 @@ export default function Landing({ onPickSpot }: { onPickSpot?: (spot: number) =>
           <a className="lnk" href="#rails">The rail</a>
           <a className="lnk" href="#tiers">Tiers</a>
           <a className="lnk" href="#agents">Agents</a>
+          <a className="lnk" href="/curator">Curator sign-in</a>
           <a className="btn-light" href="#console">Open the endpoint</a>
         </nav>
       </header>
@@ -387,6 +388,7 @@ export default function Landing({ onPickSpot }: { onPickSpot?: (spot: number) =>
         <div style={{ display: 'flex', gap: 20 }}>
           <a className="lnk" href="https://x402.org" target="_blank" rel="noopener noreferrer">x402.org</a>
           <a className="lnk" href="/llms.txt">llms.txt</a>
+          <a className="lnk" href="/curator">curators</a>
           <a className="lnk" href={SOURCE} target="_blank" rel="noopener noreferrer">github</a>
         </div>
       </footer>

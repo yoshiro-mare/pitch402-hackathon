@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import type { ReactNode } from 'react'
 import localFont from 'next/font/local'
+import WalletPicker from './WalletPicker'
 
 /**
  * The two faces the landing page was designed in, committed to app/fonts as
@@ -51,6 +52,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         }}
       >
         {children}
+        {/* Opened by connect() when more than one browser wallet is installed. */}
+        <WalletPicker />
       </body>
     </html>
   )

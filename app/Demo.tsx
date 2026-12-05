@@ -525,13 +525,20 @@ export default function Demo({ selectedSpot }: { selectedSpot?: number }) {
               {balance !== null && amount !== null && balance < Number(amount) && (
                 <span style={S.warn}> — not enough for this spot</span>
               )}
-              . You sign an authorization, not a transaction: no ETH, no gas.
+              . You sign an authorization, not a transaction: no ETH, no gas.{' '}
+              <button
+                type="button"
+                onClick={connectWallet}
+                style={{ background: 'none', border: 'none', padding: 0, color: 'inherit', textDecoration: 'underline', cursor: 'pointer', font: 'inherit' }}
+              >
+                Use another wallet
+              </button>
             </p>
           ) : (
             <p style={S.fine}>
               {hasWallet
                 ? 'Needs Base Sepolia USDC. You will be asked to switch network, then to sign — no gas, no account, no signup.'
-                : 'No browser wallet detected. Install MetaMask, or buy headlessly with examples/buy-spot.ts — no credentials from us either way.'}
+                : 'No browser wallet detected. Install MetaMask, Rabby or Rainbow, or buy headlessly with examples/buy-spot.ts — no credentials from us either way.'}
             </p>
           )}
         </form>
