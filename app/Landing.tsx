@@ -150,28 +150,37 @@ export default function Landing() {
       </header>
 
       {/* ── hero ───────────────────────────────────────────────────────── */}
+      <section style={{ padding: 'clamp(30px,5vw,70px) 0 clamp(40px,6vw,90px)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, font: `11px ${MONO}`, letterSpacing: '0.16em', textTransform: 'uppercase', color: MUTED }}>
+          <span style={{ width: 26, height: 1, background: ACCENT }} />
+          <span>Pay for a review · x402 · Base Sepolia</span>
+        </div>
+        {/*
+          The headline spans the full page width, two lines, in ink on the
+          page background. Its wrapper is a size container, so the type scales
+          with the column itself: 5.6cqi puts "PROMOTE IT WITH TRANSPARENCY."
+          (17.4em in Archivo 800 at -0.05em tracking, measured from the font
+          file) at ~97% of the width. Below ~540px the 30px floor wins and
+          the lines may wrap instead of shrinking past legibility.
+        */}
+        <div style={{ containerType: 'inline-size', marginTop: 26, color: INK }}>
+          <h1 style={{ margin: 0, fontSize: 'max(30px, 5.6cqi)', lineHeight: 0.92, letterSpacing: '-0.05em', fontWeight: 800, textTransform: 'uppercase' }}>
+            <span style={{ display: 'block' }}>Get your music heard.</span>
+            <span style={{ display: 'block' }}>Promote it with transparency.</span>
+          </h1>
+        </div>
+      </section>
       <section
         style={{
           display: 'grid',
           gridTemplateColumns: 'repeat(auto-fit,minmax(330px,1fr))',
           gap: 'clamp(28px,4vw,56px)',
-          alignItems: 'end',
-          padding: 'clamp(30px,5vw,70px) 0 clamp(40px,6vw,90px)',
+          alignItems: 'start',
+          padding: '0 0 clamp(40px,6vw,90px)',
         }}
       >
         <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, font: `11px ${MONO}`, letterSpacing: '0.16em', textTransform: 'uppercase', color: MUTED }}>
-            <span style={{ width: 26, height: 1, background: ACCENT }} />
-            <span>Pay for a review · x402 · Base Sepolia</span>
-          </div>
-          {/*
-            A full sentence now, not three words, so the display size is lower
-            than the old headline's: at 118px "CURATORS." alone filled a phone.
-          */}
-          <h1 style={{ margin: '26px 0 0', fontSize: 'clamp(36px,5.4vw,82px)', lineHeight: 0.9, letterSpacing: '-0.05em', fontWeight: 800, textTransform: 'uppercase', maxWidth: '11em' }}>
-            Get your music heard and promote it with transparency.
-          </h1>
-          <p style={{ margin: '28px 0 0', fontSize: 'clamp(19px,1.9vw,25px)', lineHeight: 1.3, letterSpacing: '-0.02em', fontWeight: 700, color: INK, maxWidth: '26em' }}>
+          <p style={{ margin: 0, fontSize: 'clamp(19px,1.9vw,25px)', lineHeight: 1.3, letterSpacing: '-0.02em', fontWeight: 700, color: INK, maxWidth: '26em' }}>
             Pay for a real answer. No answer, your money back.
           </p>
           <p style={{ margin: '16px 0 0', fontSize: 'clamp(15px,1.3vw,17px)', lineHeight: 1.6, color: MUTED_2, maxWidth: '34em' }}>
@@ -413,9 +422,10 @@ function Versus() {
   const big: React.CSSProperties = { fontSize: 'clamp(30px,4vw,52px)', fontWeight: 800, letterSpacing: '-0.05em', lineHeight: 0.95 }
   return (
     <section aria-label="How Pitch402 differs" style={{ paddingBottom: 'clamp(40px,6vw,80px)' }}>
-      <p style={{ margin: '0 0 22px', fontSize: 'clamp(20px,2.4vw,32px)', lineHeight: 1.2, letterSpacing: '-0.035em', fontWeight: 700, maxWidth: '30em' }}>
-        <span style={{ color: MUTED }}>SubmitHub and Groover sell feedback and refund credits.</span>{' '}
-        Pitch402 sells a reply and refunds USDC to your wallet.
+      <p style={{ margin: '0 0 22px', fontSize: 'clamp(20px,2.4vw,32px)', lineHeight: 1.2, letterSpacing: '-0.035em', fontWeight: 700 }}>
+        {/* One claim per line: theirs muted, ours in ink, so "Pitch402" never trails on their line. */}
+        <span style={{ display: 'block', color: MUTED }}>SubmitHub and Groover sell feedback and refund credits.</span>
+        <span style={{ display: 'block' }}>Pitch402 sells a reply and refunds USDC to your wallet.</span>
       </p>
       <div style={{ border: `1px solid ${LINE}`, borderRadius: 3, background: PANEL, overflow: 'hidden' }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'minmax(110px,0.7fr) 1fr 1fr', borderBottom: `1px solid ${LINE_2}` }}>
