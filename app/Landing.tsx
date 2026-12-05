@@ -206,6 +206,9 @@ export default function Landing() {
         </div>
       </section>
 
+      {/* ── versus: the two differences, readable in five seconds ──────── */}
+      <Versus />
+
       {/* ── the pitch ──────────────────────────────────────────────────── */}
       <section style={{ paddingBottom: 'clamp(36px,5vw,72px)' }}>
         <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 24, flexWrap: 'wrap', marginBottom: 20, font: `11px ${MONO}`, letterSpacing: '0.16em', textTransform: 'uppercase', color: MUTED }}>
@@ -236,12 +239,6 @@ export default function Landing() {
         </a>
       </section>
 
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'clamp(20px,4vw,56px)', padding: '26px 0', borderTop: `1px solid ${LINE}`, borderBottom: `1px solid ${LINE}`, font: `11px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>
-        <span>One flat price</span>
-        <span>90% to the curator, yes or no</span>
-        <span>No answer, USDC back</span>
-        <span style={{ color: INK }}>No inbox, no signup</span>
-      </div>
 
       {/* ── pricing ────────────────────────────────────────────────────── */}
       <section id="pricing" style={{ padding: 'clamp(56px,8vw,110px) 0 clamp(36px,5vw,64px)' }}>
@@ -322,6 +319,7 @@ export default function Landing() {
 
       {/* ── agents ─────────────────────────────────────────────────────── */}
       <section id="agents" style={{ paddingBottom: 'clamp(56px,8vw,110px)' }}>
+        <WhyAgents />
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(300px,1fr))', gap: 'clamp(24px,4vw,48px)', alignItems: 'start' }}>
           <div>
             <h2 style={{ margin: 0, fontSize: 'clamp(28px,4vw,54px)', lineHeight: 1, letterSpacing: '-0.045em', fontWeight: 800, textTransform: 'uppercase' }}>
@@ -387,6 +385,92 @@ export default function Landing() {
 }
 
 /* ── pieces ───────────────────────────────────────────────────────────── */
+
+/**
+ * The two differences a visitor should get before scrolling: what you get back
+ * when nobody answers, and what the curator keeps. Only Groover publishes its
+ * split (€1 of a €2 pitch); SubmitHub does not, so it is never given a number.
+ * Sources are in the comparison table below.
+ */
+function Versus() {
+  const rows: { q: string; them: string; themNote: string; us: string; usNote: string }[] = [
+    {
+      q: 'Nobody answers',
+      them: 'Credits',
+      themNote: 'refunded as site credit, spendable only there',
+      us: 'USDC',
+      usNote: 'back to your wallet; anyone can trigger it onchain',
+    },
+    {
+      q: 'Curator keeps',
+      them: '~50%',
+      themNote: 'Groover: €1 of a €2 pitch. SubmitHub doesn’t publish its split',
+      us: '90%',
+      usNote: 'for a yes or a no, fixed onchain',
+    },
+  ]
+  const label: React.CSSProperties = { font: `10px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }
+  const big: React.CSSProperties = { fontSize: 'clamp(30px,4vw,52px)', fontWeight: 800, letterSpacing: '-0.05em', lineHeight: 0.95 }
+  return (
+    <section aria-label="How Pitch402 differs" style={{ paddingBottom: 'clamp(40px,6vw,80px)' }}>
+      <p style={{ margin: '0 0 22px', fontSize: 'clamp(20px,2.4vw,32px)', lineHeight: 1.2, letterSpacing: '-0.035em', fontWeight: 700, maxWidth: '30em' }}>
+        <span style={{ color: MUTED }}>SubmitHub and Groover sell feedback and refund credits.</span>{' '}
+        Pitch402 sells a reply and refunds USDC to your wallet.
+      </p>
+      <div style={{ border: `1px solid ${LINE}`, borderRadius: 3, background: PANEL, overflow: 'hidden' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(110px,0.7fr) 1fr 1fr', borderBottom: `1px solid ${LINE_2}` }}>
+          <span style={{ ...label, padding: '12px 16px' }} />
+          <span style={{ ...label, padding: '12px 16px' }}>SubmitHub · Groover</span>
+          <span style={{ ...label, padding: '12px 16px', color: INK, background: 'oklch(0.68 0.17 265 / 0.1)' }}>Pitch402</span>
+        </div>
+        {rows.map((r, i) => (
+          <div key={r.q} style={{ display: 'grid', gridTemplateColumns: 'minmax(110px,0.7fr) 1fr 1fr', borderTop: i ? `1px solid ${LINE}` : undefined }}>
+            <span style={{ padding: '20px 16px', fontSize: 15, fontWeight: 700, letterSpacing: '-0.01em', alignSelf: 'center' }}>{r.q}</span>
+            <div style={{ padding: '20px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <span style={{ ...big, color: MUTED }}>{r.them}</span>
+              <span style={{ font: `11px ${MONO}`, lineHeight: 1.5, color: MUTED }}>{r.themNote}</span>
+            </div>
+            <div style={{ padding: '20px 16px', display: 'flex', flexDirection: 'column', gap: 8, background: 'oklch(0.68 0.17 265 / 0.1)' }}>
+              <span style={{ ...big, color: ACCENT }}>{r.us}</span>
+              <span style={{ font: `11px ${MONO}`, lineHeight: 1.5, color: MUTED_2 }}>{r.usNote}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+      <a className="lnk" href="#compare" style={{ display: 'inline-block', marginTop: 12, font: `10px ${MONO}`, letterSpacing: '0.1em', textTransform: 'uppercase', color: DIM }}>
+        Full comparison with sources ↓
+      </a>
+    </section>
+  )
+}
+
+/**
+ * For judges and builders: why a review market has to look like this before an
+ * agent can use it. Every claim maps to something the API or the contract does.
+ */
+function WhyAgents() {
+  return (
+    <div style={{ marginBottom: 'clamp(48px,7vw,90px)' }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 24, flexWrap: 'wrap', marginBottom: 24 }}>
+        <h2 style={{ margin: 0, fontSize: 'clamp(28px,4vw,54px)', lineHeight: 1, letterSpacing: '-0.045em', fontWeight: 800, textTransform: 'uppercase' }}>
+          Why agents need this
+        </h2>
+        <span style={{ font: `11px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>Agents hiring people, not just APIs</span>
+      </div>
+      <p style={{ margin: '0 0 24px', fontSize: 'clamp(17px,1.6vw,20px)', lineHeight: 1.45, letterSpacing: '-0.015em', fontWeight: 600, maxWidth: '40em', color: MUTED_2 }}>
+        An agent can already write the pitch and pick the curators. Today it can&rsquo;t pay one: credit marketplaces need an account, a card and an
+        inbox, and they ask you to trust their word on what happened. Pitch402 turns a human&rsquo;s judgment into something an agent can buy, check
+        and get refunded for, with no person in the loop on the buyer&rsquo;s side.
+      </p>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(230px,1fr))', gap: 12 }}>
+        <Point n="01" title="No account to open." body="Price, payment and receipt are one HTTP exchange: a 402, a signed USDC payment over x402, a JSON receipt. No signup, no card, no credits." />
+        <Point n="02" title="Proof of what it bought." body="An agent spending someone else’s money has to show the result. The decision’s hash is in the payout transaction, and the receipt links to it." />
+        <Point n="03" title="No trust needed for refunds." body="If the curator stays silent for 72 hours, anyone can trigger the refund on the contract. The agent doesn’t have to ask us." />
+        <Point n="04" title="Choose by data." body="Price, genres, AI policy, acceptance rate, response time and how useful artists rated the feedback: one call, so an agent compares curators like it compares APIs." />
+      </div>
+    </div>
+  )
+}
 
 function Point({ n, title, body }: { n: string; title: string; body: string }) {
   return (

@@ -48,6 +48,23 @@ of reviews an agent can buy, read and rate on its own.
 keeps full control of their own playlist, and builds a record that shows artists they are worth paying.
 They sign in with their wallet, set a price, and can hand the queue to their own agent with an API key.
 
+## Why it matters for agent markets
+
+x402 is usually shown as agents paying for APIs. Pitch402 is an agent paying a **person** for judgment,
+which needs four things a credit marketplace cannot give it:
+
+1. **No account to open.** Price, payment and receipt are one HTTP exchange (a 402, a signed USDC
+   payment, a JSON receipt). No signup, card, inbox or credits.
+2. **Proof of what it bought.** An agent spending someone else's money has to show the result. The
+   decision's hash is in the payout transaction, and the receipt links to it.
+3. **Refunds without trust.** If the curator stays silent for 72 hours, anyone can call `refund` on the
+   contract. The agent never has to ask Pitch402.
+4. **Choice by data.** Price, genres, AI policy, acceptance rate, response time and feedback ratings come
+   from one call, so an agent compares curators the way it compares APIs.
+
+The same pattern (escrow, a deadline, a hashed written decision, a signed rating) fits any paid human
+review an agent might buy.
+
 ## What changed in v3
 
 The first two versions sold placements: v1 sold numbered playlist spots outright, and v2 paid the curator
