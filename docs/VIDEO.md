@@ -107,7 +107,7 @@ Pitch your track. Get a real answer. No answer, your money back.
 | # | Record | Over the line |
 |---|---|---|
 | H1 | Landing → Pitch portal: choose the playlist; the price shows 2 USDC | "You pick a playlist and pay…" |
-| H2 | **Uniswap, pay with ETH.** Browser on `https://pitch402-hackathon.vercel.app/api/v1/playlists/demo/quote?next=1&pay_with=ETH&payer=<empty wallet>`; zoom on `payment.funding`: `needed: true`, `usdc_out_atomic: 2000000`, the ETH amount, "Universal Router". Then cut to the live swap on Basescan, where a wallet holding only ETH received exactly 2.000000 USDC: <https://sepolia.basescan.org/tx/0xf45992b99252cb5c5759ed8eb3e012ca2069a6887b2ce93e91646f35cee0d3ff> | "Only hold ETH? Uniswap swaps it…" |
+| H2 | **Uniswap, pay with ETH.** On the landing's pitch form, step 04 "Pay with": pick **ETH**, then press "Swap … ETH, then pay". The wallet first confirms the swap (a transaction), then signs the USDC payment. Use a wallet with test ETH and **no USDC**, or no swap is needed. Then open the "Uniswap swap ↗" link on Basescan. Backup if anything fails: the live swap from 2026-12-05, <https://sepolia.basescan.org/tx/0xf45992b99252cb5c5759ed8eb3e012ca2069a6887b2ce93e91646f35cee0d3ff> | "Only hold ETH? Uniswap swaps it…" |
 | H3 | `/curator`, your playlist card: open the **"Get paid in"** select and show ETH, with the note under it ("swapped on Uniswap… paid in USDC instead") | Use under the new curator line, or as b-roll |
 | H4 | `/curator`: the waiting review card with its clock and "You get, either way" | "The curator has seventy-two hours" |
 | H5 | Accept the first review with a short note → the confirmation. Then refresh the Spotify playlist so the track appears | "If they accept…" |

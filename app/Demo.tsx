@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import type { Hex } from 'viem'
-import { connect, explain, injected, payingFetch, settlementTx, usdcBalance, WalletError } from './wallet'
+import { EXPLORER, connect, ethBalance, explain, injected, payingFetch, sendFundingSwap, settlementTx, usdcBalance, WalletError, type FundingTx } from './wallet'
 import HandToAgent from './HandToAgent'
 import ReceiptCard, { type ReceiptData } from './ReceiptCard'
 import { MAX_W } from './theme'
@@ -51,6 +51,22 @@ type Playlist = Listing & {
   review?: { window_hours: number; note: string }
   payment: { default_network: string; networks: NetworkInfo[] }
   ai_policy?: { policy: string; note: string }
+}
+
+/** `payment.funding` from a quote with `pay_with=ETH` (docs/UNISWAP.md). */
+type Funding = {
+  available: boolean
+  needed?: boolean
+  reason?: string
+  usdc_out_atomic?: string
+  amount_in?: { formatted: string; symbol: string }
+  transaction?: FundingTx
+}
+
+/** 0.000647958… → 0.00065: enough digits to read, not a price promise. */
+function ethShort(v: string): string {
+  const n = Number(v)
+  return Number.isFinite(n) ? n.toPrecision(2) : v
 }
 
 type NetworkInfo = {
@@ -138,6 +154,12 @@ export default function Demo() {
   const [paying, setPaying] = useState(false)
   const [showAgent, setShowAgent] = useState(false)
   const [tx, setTx] = useState<string | null>(null)
+  /** USDC, or ETH swapped into exactly the missing USDC on Uniswap before the usual x402 payment. */
+  const [payWith, setPayWith] = useState<'USDC' | 'ETH'>('USDC')
+  const [funding, setFunding] = useState<Funding | null>(null)
+  const [eth, setEth] = useState<number | null>(null)
+  const [swapping, setSwapping] = useState(false)
+  const [swapTx, setSwapTx] = useState<string | null>(null)
   const hasWallet = typeof window !== 'undefined' && injected() !== null
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -232,12 +254,38 @@ export default function Demo() {
   const slotsLeft = playlist?.slots_remaining ?? playlist?.spots_remaining
   const slotsPerCycle = playlist?.review_slots_per_cycle ?? playlist?.spots_per_cycle
 
+  /** The swap the server would hand this wallet for this review, from the quote's `pay_with=ETH`. */
+  const fundingFor = useCallback(async (address: Hex): Promise<Funding | null> => {
+    const res = await fetch(`${API}/quote?next=1&pay_with=ETH&payer=${address}`)
+    const data = await res.json().catch(() => null)
+    return (data?.payment?.funding as Funding | undefined) ?? null
+  }, [])
+
+  // Show what paying with ETH would cost this wallet before anything is sent.
+  useEffect(() => {
+    if (payWith !== 'ETH' || !wallet) {
+      setFunding(null)
+      return
+    }
+    let cancelled = false
+    void fundingFor(wallet).then((f) => {
+      if (!cancelled) setFunding(f)
+    })
+    void ethBalance(wallet).then((b) => {
+      if (!cancelled) setEth(b)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [payWith, wallet, balance, fundingFor])
+
   async function connectWallet() {
     setError(null)
     try {
       const address = await connect()
       setWallet(address)
       setBalance(await usdcBalance(address))
+      setEth(await ethBalance(address))
     } catch (err) {
       setError(err instanceof WalletError ? err.message : explain(err))
     }
@@ -257,6 +305,7 @@ export default function Demo() {
     setChallenge(null)
     setReceipt(null)
     setTx(null)
+    setSwapTx(null)
     setRequoted(null)
     try {
       /*
@@ -272,6 +321,29 @@ export default function Demo() {
       if (fresh.price.amount !== quote.price.amount) {
         setRequoted(`The curator changed the review price to ${fresh.price.amount} USDC. Nothing was charged.`)
         return
+      }
+
+      /*
+        Pay with ETH: ask for a fresh swap (quotes go stale within a minute),
+        send it from this wallet, wait for it, then sign the USDC payment as
+        usual. Nothing is swapped when the wallet already holds the price.
+      */
+      if (payWith === 'ETH') {
+        const plan = await fundingFor(wallet)
+        if (!plan?.available) {
+          setError(`Paying with ETH is unavailable right now${plan?.reason ? ` (${plan.reason})` : ''}. Nothing was charged.`)
+          return
+        }
+        if (plan.needed && plan.transaction) {
+          setSwapping(true)
+          try {
+            setSwapTx(await sendFundingSwap(wallet, plan.transaction))
+          } finally {
+            setSwapping(false)
+          }
+          setBalance(await usdcBalance(wallet))
+          setEth(await ethBalance(wallet))
+        }
       }
 
       const res = await payingFetch(wallet, fresh.price.amount)(`${API}/spots/${fresh.spot}?network=base-sepolia`, {
@@ -463,6 +535,25 @@ export default function Demo() {
               ))}
             </div>
           </Step>
+
+          <Step
+            n="04"
+            title="Pay with"
+            hint={
+              payWith === 'ETH'
+                ? 'Your wallet first sends one Uniswap swap that turns ETH into exactly the USDC you are missing (gas in ETH), then you sign the USDC payment as usual. The review is still priced, held and refunded in USDC.'
+                : 'USDC on Base Sepolia. You sign an authorization: no ETH, no gas.'
+            }
+          >
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {(['USDC', 'ETH'] as const).map((t) => (
+                <button key={t} type="button" onClick={() => setPayWith(t)} className={`dm-net ${payWith === t ? 'on' : ''}`} aria-pressed={payWith === t}>
+                  {t}
+                  <small>{t === 'USDC' ? 'pay directly' : 'swapped on Uniswap'}</small>
+                </button>
+              ))}
+            </div>
+          </Step>
         </Panel>
 
         {/* ── right: the order, and the button that charges ─────────── */}
@@ -488,6 +579,7 @@ export default function Demo() {
             {quote && <Chip>Review slot {quote.spot}</Chip>}
             <Chip>{playlist?.payment.networks.find((n) => n.network === network)?.name ?? network}</Chip>
             <Chip>AI: {aiUsage}</Chip>
+            {payWith === 'ETH' && <Chip>Pay with ETH · Uniswap</Chip>}
             <Chip>Refunded if no decision</Chip>
           </div>
           {suspended && <Notice tone="bad">This curator is paused. Paying is turned off.</Notice>}
@@ -495,7 +587,19 @@ export default function Demo() {
           {requoted && <Notice tone="warn">{requoted}</Notice>}
 
           <button type="submit" className="ui-btn ui-btn--accent" style={{ padding: '16px 20px', fontSize: 15, width: '100%' }} disabled={paying || busy || !canBuy || policyBlocks}>
-            {suspended ? 'This curator is paused' : full ? 'No review slots left' : paying ? 'Waiting for your wallet…' : wallet ? `Pay for a review — ${selectedTotal}` : `Connect wallet & pay — ${selectedTotal}`}
+            {suspended
+              ? 'This curator is paused'
+              : full
+                ? 'No review slots left'
+                : swapping
+                  ? 'Swapping ETH on Uniswap…'
+                  : paying
+                    ? 'Waiting for your wallet…'
+                    : !wallet
+                      ? `Connect wallet & pay — ${selectedTotal}`
+                      : payWith === 'ETH' && funding?.needed && funding.amount_in
+                        ? `Swap ${ethShort(funding.amount_in.formatted)} ETH, then pay — ${selectedTotal}`
+                        : `Pay for a review — ${selectedTotal}`}
           </button>
 
           <div style={{ font: `11px ${MONO}`, lineHeight: 1.7, color: MUTED }}>
@@ -503,9 +607,31 @@ export default function Demo() {
               <>
                 Paying from <span style={{ color: INK }}>{short(wallet)}</span>
                 {balance !== null && <> · {balance} USDC</>}
-                {balance !== null && amount !== null && balance < Number(amount) && <span style={{ color: WARN }}> · not enough for this review</span>}
+                {payWith === 'ETH' && eth !== null && <> · {ethShort(String(eth))} ETH</>}
+                {payWith === 'USDC' && balance !== null && amount !== null && balance < Number(amount) && <span style={{ color: WARN }}> · not enough for this review</span>}
                 <br />
-                You sign an authorization, not a transaction: no ETH, no gas.{' '}
+                {payWith === 'ETH' ? (
+                  funding === null ? (
+                    'Checking the Uniswap quote…'
+                  ) : !funding.available ? (
+                    <span style={{ color: WARN }}>Paying with ETH is unavailable right now.</span>
+                  ) : funding.needed && funding.amount_in ? (
+                    <>
+                      Uniswap swaps about {ethShort(funding.amount_in.formatted)} ETH into {Number(funding.usdc_out_atomic) / 1e6} USDC first (testnet price).{' '}
+                    </>
+                  ) : (
+                    'You already hold enough USDC: no swap needed. '
+                  )
+                ) : (
+                  'You sign an authorization, not a transaction: no ETH, no gas. '
+                )}
+                {swapTx && (
+                  <>
+                    <a className="ui-link" href={`${EXPLORER}/tx/${swapTx}`} target="_blank" rel="noopener noreferrer">
+                      Uniswap swap ↗
+                    </a>{' '}
+                  </>
+                )}
                 <button type="button" onClick={connectWallet} className="ui-link" style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', font: 'inherit' }}>
                   Use another wallet
                 </button>

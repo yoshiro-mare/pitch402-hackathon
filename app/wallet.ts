@@ -13,7 +13,7 @@
  * but no ETH, and the popup they approve says "signature request" rather than
  * asking them to confirm gas.
  */
-import { createPublicClient, createWalletClient, custom, http, type Hex } from 'viem'
+import { createPublicClient, createWalletClient, custom, http, parseEther, type Hex } from 'viem'
 import { baseSepolia } from 'viem/chains'
 import { toClientEvmSigner } from '@x402/evm'
 import { registerExactEvmScheme } from '@x402/evm/exact/client'
@@ -22,6 +22,10 @@ import { x402Client, wrapFetchWithPayment, decodePaymentResponseHeader } from '@
 export const BASE_SEPOLIA_CAIP2 = 'eip155:84532'
 export const BASE_SEPOLIA_HEX = '0x14a34'
 export const USDC = '0x036CbD53842c5426634e7929541eC2318f3dCF7e' as const
+/** Uniswap Universal Router 2.1.2 on Base Sepolia (config/pitch402.config.ts, UNISWAP.universalRouter). */
+export const UNIVERSAL_ROUTER = '0x8702463e73f74d0b6765aBceb314Ef07aCb92650' as const
+/** Most ETH the page will send for one review's swap, the same cap as the buyer agent's default. */
+const MAX_SWAP_ETH = '0.01'
 
 type Eip1193 = {
   request(args: { method: string; params?: unknown[] }): Promise<unknown>
@@ -185,10 +189,42 @@ export function payingFetch(address: Hex, maxUsdc: string): typeof fetch {
   return wrapFetchWithPayment(fetch, client)
 }
 
+/** ETH balance in whole units. */
+export async function ethBalance(address: Hex): Promise<number> {
+  return Number(await publicClient().getBalance({ address })) / 1e18
+}
+
+/** The swap the quote hands back with `pay_with=ETH` (`payment.funding.transaction`). */
+export type FundingTx = { to: string; data: Hex; value: string; chain_id: number }
+
+/**
+ * Pay with ETH: send the Uniswap swap the quote returned, from the buyer's own
+ * wallet, and wait until it lands, so the USDC is there before the 402 is
+ * signed. The swap pays the buyer, not the escrow: x402 still needs the
+ * buyer's own signed USDC payment (docs/UNISWAP.md). Checked here as the agent
+ * checks it: Universal Router only, Base Sepolia only, at most 0.01 ETH.
+ */
+export async function sendFundingSwap(address: Hex, tx: FundingTx): Promise<Hex> {
+  const provider = injected()
+  if (!provider) throw new WalletError('No browser wallet found.')
+  if (tx.to.toLowerCase() !== UNIVERSAL_ROUTER.toLowerCase()) throw new WalletError(`Refusing a swap sent to ${tx.to}: not the Uniswap Universal Router.`)
+  if (tx.chain_id !== 84532) throw new WalletError(`Refusing a swap on chain ${tx.chain_id}.`)
+  if (BigInt(tx.value) > parseEther(MAX_SWAP_ETH)) throw new WalletError(`Refusing a swap above ${MAX_SWAP_ETH} ETH.`)
+
+  const wallet = createWalletClient({ account: address, chain: baseSepolia, transport: custom(provider) })
+  const hash = await wallet.sendTransaction({ account: address, chain: baseSepolia, to: tx.to as Hex, data: tx.data, value: BigInt(tx.value) })
+  const receipt = await publicClient().waitForTransactionReceipt({ hash })
+  if (receipt.status !== 'success') throw new WalletError(`The Uniswap swap reverted (${EXPLORER}/tx/${hash}). Prices moved: try again for a fresh quote.`)
+  return hash
+}
+
 /** Human-readable reason a wallet refused, instead of a raw RPC error object. */
 export function explain(err: unknown): string {
-  const e = err as { code?: number; shortMessage?: string; message?: string }
-  if (e?.code === 4001) return 'You rejected the signature in your wallet.'
+  const e = err as { code?: number; shortMessage?: string; message?: string; cause?: { code?: number } }
+  // x402 wraps the wallet's error, so the 4001 can sit in `cause` or only in the text.
+  if (e?.code === 4001 || e?.cause?.code === 4001 || /user (rejected|denied)/i.test(e?.message ?? '')) {
+    return 'You rejected the request in your wallet. Nothing was charged.'
+  }
   return e?.shortMessage ?? e?.message ?? 'Payment failed.'
 }
 

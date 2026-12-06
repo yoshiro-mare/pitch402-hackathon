@@ -10,6 +10,14 @@ Written for: judges and reviewers of the Pitch402 submission.
 | Console, `/agents`, quote, `/llms.txt` and `/.well-known/agent.json` list Base Sepolia only; `?network=hsk-testnet` now returns `400 invalid_network` | One source of truth: everything reads the network list from config |
 | HashKey text dropped from README, docs/TECH.md, CLAUDE.md and the API smoke test | No claims about a network we do not offer |
 
+## Pitch portal: pay with ETH from a browser wallet
+
+| Change | Why |
+|---|---|
+| Step 04 "Pay with" in the pitch form: USDC (default) or ETH. With ETH the page asks the quote for `pay_with=ETH&payer=…`, shows the ETH it costs, sends that Uniswap swap from the buyer's wallet, waits for it, then signs the USDC payment as before ([app/Demo.tsx](app/Demo.tsx), [app/wallet.ts](app/wallet.ts) `sendFundingSwap`) | The landing said an artist could pay with ETH, but only the agent and the API could. Same flow as the agent: the swap pays the buyer's wallet, x402 still settles a signed USDC payment |
+| The page refuses a swap not aimed at the Universal Router, not on Base Sepolia, or above 0.01 ETH | The same checks the agent makes; a bad quote fails before the wallet is asked |
+| A wallet that rejects the signature now reads "You rejected the request in your wallet. Nothing was charged." | x402 wrapped the wallet's error, so the raw viem text was shown |
+
 ## Landing mentions Uniswap
 
 | Change | Why |
