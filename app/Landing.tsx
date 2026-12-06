@@ -150,7 +150,14 @@ export default function Landing() {
       </header>
 
       {/* ── hero ───────────────────────────────────────────────────────── */}
-      <section style={{ padding: 'clamp(30px,5vw,70px) 0 clamp(40px,6vw,90px)' }}>
+      {/*
+        Hero spacing is tied to viewport height (vh), not width: on a laptop
+        (~1500x780 inner window) the width-based gaps (70px top, 90px under
+        the headline) pushed the receipt card and slot tiles below the fold.
+        These three gaps now shrink on short screens so headline, copy,
+        receipt and tiles fit in the first screen.
+      */}
+      <section style={{ padding: 'clamp(12px,3.5vh,56px) 0 clamp(22px,5vh,72px)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, font: `11px ${MONO}`, letterSpacing: '0.16em', textTransform: 'uppercase', color: MUTED }}>
           <span style={{ width: 26, height: 1, background: ACCENT }} />
           <span>Pay for a review · x402 · Base Sepolia</span>
@@ -163,7 +170,7 @@ export default function Landing() {
           file) at ~97% of the width. Below ~540px the 30px floor wins and
           the lines may wrap instead of shrinking past legibility.
         */}
-        <div style={{ containerType: 'inline-size', marginTop: 26, color: INK }}>
+        <div style={{ containerType: 'inline-size', marginTop: 'clamp(12px,2.4vh,26px)', color: INK }}>
           <h1 style={{ margin: 0, fontSize: 'max(30px, 5.6cqi)', lineHeight: 0.92, letterSpacing: '-0.05em', fontWeight: 800, textTransform: 'uppercase' }}>
             <span style={{ display: 'block' }}>Get your music heard.</span>
             <span style={{ display: 'block' }}>Promote it with transparency.</span>
