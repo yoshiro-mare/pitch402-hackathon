@@ -12,6 +12,8 @@ import {
   networkList,
 } from '@/config/pitch402.config'
 import { payTo } from '@/lib/x402'
+import Image from 'next/image'
+import { ACCENT, BG, DIM, INK, LINE, LINE_2, MONO, MUTED, MUTED_2, OK, PANEL, PANEL_2 } from '../theme'
 
 /**
  * The integration guide, written for whoever is wiring an agent up to Pitch402
@@ -48,8 +50,21 @@ export default function AgentsPage() {
   const price = DEFAULT_PRICING.reviewPrice
 
   return (
-    <main style={S.page}>
+    <main className="guide" style={S.page}>
       <style>{CSS}</style>
+
+      <nav style={S.nav}>
+        <a href="/" style={{ display: 'flex', alignItems: 'center', gap: 11 }}>
+          <Image src="/pitch402-mark.png" alt="Pitch402" width={28} height={28} style={{ objectFit: 'contain', filter: 'invert(1)' }} />
+          <span style={{ fontWeight: 800, fontSize: 16, letterSpacing: '-0.03em' }}>PITCH402</span>
+        </a>
+        <div style={S.navLinks}>
+          <a className="lnk" href="/">Home</a>
+          <a className="lnk" href="/llms.txt">llms.txt</a>
+          <a className="lnk" href="/skill.md">skill.md</a>
+          <a className="lnk" href="/curator">Curator sign-in</a>
+        </div>
+      </nav>
 
       <header style={S.header}>
         <p style={S.eyebrow}>Integration guide</p>
@@ -79,7 +94,7 @@ export default function AgentsPage() {
 
       <section style={S.section}>
         <h2 style={S.h2}>What access requires</h2>
-        <table style={S.table}>
+        <div style={S.tableWrap}><table style={S.table}>
           <tbody>
             <tr><td style={S.td}>An account with us</td><td style={S.td}><span style={S.muted}>not required</span></td></tr>
             <tr><td style={S.td}>An API key or token</td><td style={S.td}><span style={S.muted}>not required</span></td></tr>
@@ -89,7 +104,7 @@ export default function AgentsPage() {
             <tr><td style={S.td}>A wallet that signs EIP-712</td><td style={S.td}><span style={S.ok}>required</span></td></tr>
             <tr><td style={S.td}>USDC on Base Sepolia</td><td style={S.td}><span style={S.ok}>required</span></td></tr>
           </tbody>
-        </table>
+        </table></div>
         <p style={S.p}>
           The endpoints are public and cross-origin, so an agent running in a page reaches them the
           same way a server does. Spam is self-limiting: every review costs money.
@@ -98,7 +113,7 @@ export default function AgentsPage() {
 
       <section style={S.section}>
         <h2 style={S.h2}>What a review buys</h2>
-        <table style={S.table}>
+        <div style={S.tableWrap}><table style={S.table}>
           <thead>
             <tr>
               <th style={S.th}>Outcome</th>
@@ -128,7 +143,7 @@ export default function AgentsPage() {
               <td style={S.td}>you are refunded in full</td>
             </tr>
           </tbody>
-        </table>
+        </table></div>
         <p style={S.p}>
           Because a no pays the same as a yes, saying yes is never the way to get paid. The feedback
           text is hashed into the payout transaction:{' '}
@@ -344,7 +359,7 @@ No AI was used.`}</pre>
 
       <section style={S.section}>
         <h2 style={S.h2}>Networks</h2>
-        <table style={S.table}>
+        <div style={S.tableWrap}><table style={S.table}>
           <thead>
             <tr>
               <th style={S.th}>Network</th>
@@ -373,7 +388,7 @@ No AI was used.`}</pre>
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
         <p style={S.p}>
           Reviews are bought and settled on {live.map((n) => n.name).join(', ')}.
         </p>
@@ -432,7 +447,7 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
   return (
     <div style={S.step}>
       <div style={S.stepHead}>
-        <span style={S.stepN}>{n}</span>
+        <span style={S.stepN}>{String(n).padStart(2, '0')}</span>
         <h3 style={S.h3}>{title}</h3>
       </div>
       {children}
@@ -445,100 +460,146 @@ function Code({ children }: { children: React.ReactNode }) {
 }
 
 const CSS = `
-  * { box-sizing: border-box; }
-  body { margin: 0; background: #fafafa; }
-  a { color: inherit; }
+  a { color: ${INK}; text-decoration: none; }
+  ::selection { background: ${INK}; color: ${BG}; }
+  .lnk:hover { color: ${ACCENT} !important; }
+  .guide p a, .guide li a, .guide td a { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: ${LINE_2}; }
+  .guide p a:hover, .guide li a:hover { color: ${ACCENT}; }
+  .guide strong { color: ${INK}; font-weight: 700; }
+  .guide li { margin-bottom: .55rem; }
+  .guide li::marker { color: ${ACCENT}; }
+  .guide tr:last-child td { border-bottom: 0; }
+  .guide p code, .guide li code { overflow-wrap: anywhere; }
+  .guide h1 { overflow-wrap: anywhere; }
   @media (max-width: 640px) {
-    pre { font-size: .68rem !important; }
+    pre { font-size: 11px !important; }
   }
 `
 
+const label: React.CSSProperties = {
+  font: `11px ${MONO}`,
+  letterSpacing: '0.14em',
+  textTransform: 'uppercase',
+  color: MUTED,
+}
+
 const S: Record<string, React.CSSProperties> = {
   page: {
-    maxWidth: '46rem',
+    maxWidth: 880,
     margin: '0 auto',
-    padding: '2.5rem 1rem 4rem',
-    font: '15px/1.6 ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
-    color: '#0f172a',
+    padding: '0 clamp(18px,3vw,40px) 80px',
+    fontSize: 16,
+    lineHeight: 1.6,
+    color: INK,
   },
-  header: { marginBottom: '2rem' },
-  eyebrow: { margin: 0, fontSize: '.72rem', letterSpacing: '.09em', textTransform: 'uppercase', color: '#64748b' },
-  h1: { margin: '.3rem 0 .6rem', fontSize: '2rem', letterSpacing: '-.02em' },
-  lede: { margin: 0, fontSize: '1.02rem', color: '#475569' },
+  nav: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 20,
+    padding: '26px 0',
+    borderBottom: `1px solid ${LINE}`,
+    marginBottom: 'clamp(40px,7vh,72px)',
+  },
+  navLinks: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: 'clamp(14px,3vw,26px)',
+    font: `11px ${MONO}`,
+    letterSpacing: '0.12em',
+    textTransform: 'uppercase',
+    color: MUTED,
+  },
+  header: { marginBottom: 48 },
+  eyebrow: { ...label, margin: 0, color: ACCENT },
+  h1: {
+    margin: '14px 0 22px',
+    fontSize: 'clamp(36px,6vw,68px)',
+    lineHeight: 0.95,
+    letterSpacing: '-0.05em',
+    fontWeight: 800,
+    textTransform: 'uppercase',
+  },
+  lede: { margin: 0, fontSize: 'clamp(17px,1.6vw,20px)', lineHeight: 1.5, letterSpacing: '-0.015em', fontWeight: 600, color: MUTED_2 },
   callout: {
-    padding: '1.1rem 1.2rem',
-    borderRadius: '.7rem',
-    background: '#ecfdf5',
-    border: '1px solid #a7f3d0',
-    marginBottom: '2.2rem',
+    padding: '24px 26px',
+    borderRadius: 3,
+    background: PANEL,
+    border: `1px solid ${LINE_2}`,
+    borderLeft: `3px solid ${ACCENT}`,
+    marginBottom: 64,
   },
-  calloutH: { margin: '0 0 .4rem', fontSize: '1.02rem' },
-  calloutP: { margin: '0 0 .6rem', fontSize: '.9rem', color: '#065f46' },
-  section: { marginBottom: '2.4rem' },
-  h2: { margin: '0 0 .8rem', fontSize: '1.2rem', letterSpacing: '-.01em' },
-  h3: { margin: 0, fontSize: '.98rem' },
-  p: { margin: '.7rem 0 0', fontSize: '.88rem', color: '#475569' },
-  step: { marginBottom: '1.5rem' },
-  stepHead: { display: 'flex', alignItems: 'center', gap: '.55rem', marginBottom: '.55rem' },
-  stepN: {
-    flex: '0 0 auto',
-    width: '1.45rem',
-    height: '1.45rem',
-    borderRadius: '50%',
-    background: '#0f172a',
-    color: '#fff',
-    display: 'grid',
-    placeItems: 'center',
-    fontSize: '.76rem',
-    fontWeight: 600,
+  calloutH: { margin: '0 0 12px', fontSize: 22, fontWeight: 800, letterSpacing: '-0.035em' },
+  calloutP: { margin: '0 0 12px', fontSize: 15, lineHeight: 1.65, color: MUTED_2 },
+  section: { marginBottom: 64, paddingTop: 28, borderTop: `1px solid ${LINE}` },
+  h2: {
+    margin: '0 0 20px',
+    fontSize: 'clamp(24px,3vw,34px)',
+    lineHeight: 1,
+    letterSpacing: '-0.04em',
+    fontWeight: 800,
+    textTransform: 'uppercase',
   },
+  h3: { margin: 0, fontSize: 19, fontWeight: 700, letterSpacing: '-0.025em' },
+  p: { margin: '14px 0 0', fontSize: 15, lineHeight: 1.65, color: MUTED_2 },
+  step: { marginBottom: 32 },
+  stepHead: { display: 'flex', alignItems: 'baseline', gap: 12, marginBottom: 12 },
+  stepN: { flex: '0 0 auto', font: `12px ${MONO}`, letterSpacing: '0.12em', color: ACCENT },
   code: {
     margin: 0,
-    padding: '.8rem .9rem',
-    borderRadius: '.5rem',
-    background: '#0f172a',
-    color: '#e2e8f0',
-    fontSize: '.76rem',
-    lineHeight: 1.65,
+    padding: '16px 18px',
+    borderRadius: 3,
+    background: PANEL,
+    border: `1px solid ${LINE_2}`,
+    color: INK,
+    font: `12.5px/1.7 ${MONO}`,
     overflowX: 'auto',
     whiteSpace: 'pre',
   },
   flow: {
     margin: 0,
-    padding: '.9rem',
-    borderRadius: '.5rem',
-    background: '#fff',
-    border: '1px solid #e2e8f0',
-    color: '#334155',
-    fontSize: '.72rem',
-    lineHeight: 1.7,
+    padding: '18px',
+    borderRadius: 3,
+    background: PANEL,
+    border: `1px solid ${LINE_2}`,
+    color: MUTED_2,
+    font: `12px/1.75 ${MONO}`,
     overflowX: 'auto',
     whiteSpace: 'pre',
   },
   inlineCode: {
-    background: '#f1f5f9',
-    borderRadius: '.25rem',
-    padding: '.08rem .3rem',
-    fontSize: '.84em',
-    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+    background: PANEL_2,
+    border: `1px solid ${LINE_2}`,
+    borderRadius: 2,
+    padding: '1px 5px',
+    fontSize: '0.84em',
+    fontFamily: MONO,
+    color: INK,
   },
-  table: { width: '100%', borderCollapse: 'collapse', fontSize: '.84rem' },
+  tableWrap: { overflowX: 'auto', border: `1px solid ${LINE_2}`, borderRadius: 3, background: PANEL },
+  table: {
+    width: '100%',
+    minWidth: 520,
+    borderCollapse: 'collapse',
+    fontSize: 14,
+    lineHeight: 1.5,
+  },
   th: {
+    ...label,
+    fontSize: 10,
     textAlign: 'left',
-    padding: '.45rem .5rem',
-    borderBottom: '2px solid #e2e8f0',
-    fontSize: '.72rem',
-    textTransform: 'uppercase',
-    letterSpacing: '.05em',
-    color: '#64748b',
+    fontWeight: 400,
+    padding: '14px 16px',
+    borderBottom: `1px solid ${LINE_2}`,
   },
-  td: { padding: '.45rem .5rem', borderBottom: '1px solid #f1f5f9', verticalAlign: 'top' },
-  list: { margin: '.6rem 0 0', paddingLeft: '1.1rem', fontSize: '.88rem', color: '#475569' },
-  muted: { color: '#94a3b8' },
-  ok: { color: '#059669', fontWeight: 600 },
-  footer: { borderTop: '1px solid #e2e8f0', paddingTop: '1.2rem', display: 'flex', flexDirection: 'column', gap: '.4rem' },
-  footerLabel: { margin: '0 0 .2rem', fontSize: '.72rem', textTransform: 'uppercase', letterSpacing: '.07em', color: '#64748b' },
-  footerLink: { fontSize: '.82rem', textDecoration: 'none' },
-  footerNote: { margin: '.8rem 0 0', fontSize: '.76rem', color: '#94a3b8' },
-  inlineLink: { color: '#0f172a' },
+  td: { padding: '13px 16px', borderBottom: `1px solid ${LINE}`, verticalAlign: 'top', color: INK },
+  list: { margin: '14px 0 0', paddingLeft: '1.2rem', fontSize: 15, lineHeight: 1.65, color: MUTED_2 },
+  muted: { color: MUTED },
+  ok: { color: OK, fontWeight: 700 },
+  footer: { borderTop: `1px solid ${LINE}`, paddingTop: 28, display: 'flex', flexDirection: 'column', gap: 10 },
+  footerLabel: { ...label, margin: '0 0 6px' },
+  footerLink: { fontSize: 14 },
+  footerNote: { margin: '18px 0 0', font: `11px ${MONO}`, letterSpacing: '0.08em', textTransform: 'uppercase', color: DIM },
+  inlineLink: { color: INK, textDecoration: 'underline', textUnderlineOffset: 3 },
 }
