@@ -1,144 +1,171 @@
-# Pitch402 demo video: voiceover script (v3, pay for review)
+# Pitch402 demo video: script, shot list and motion graphics
 
-Total ≈ 340 words for about 2:30 (≈ 2.2 words/second, calm and confident).
-Each line starts when its timecode appears on screen; the bracketed cue says what the viewer sees.
-`/` = short breath. `//` = a beat of silence. Lines in *italics* are optional.
+Written for: Carlos (recording and voice) and the Claude chat that makes the motion graphics and b-roll.
 
-Everything shown is real and on Base Sepolia testnet. The receipts on screen are from the live runs on
-2026-12-05 (see CHANGELOG "v3 end to end on production"):
+Everything shown is real, on Base Sepolia testnet. The script is Carlos's own, corrected so every claim
+matches the product. About 420 words, so 3:00 to 3:10 at a calm pace. If that runs long, trim the intro,
+not "How it works".
 
-| Shot | Where |
+**What's new since the last version of this file (2026-12-05):**
+
+| Change in the product | What it changes in the video |
 |---|---|
-| Accept: submission | `https://pitch402-hackathon.vercel.app/api/v1/submissions/rcpt_1649b4cde4c94c3785d1e6e127336913` |
-| Accept: payout tx | `https://sepolia.basescan.org/tx/0x1985cb9a9683e2108983e7ad68b3a807afef3902ff826a4e8219de9fb5058733` |
-| Decline: submission | `https://pitch402-hackathon.vercel.app/api/v1/submissions/rcpt_a851f1bdb24242aa93cc14c304031214` |
-| Decline: payout tx | `https://sepolia.basescan.org/tx/0xbe9f70eb76cb046232a9f36299670259a254dab6a4cd02b0264a429d50719ea9` |
-| Playlist | `https://open.spotify.com/playlist/5f27qQ2YtUAs0ucq1Mls7B` |
-| Contract | `https://sepolia.basescan.org/address/0x36fC2842515CC3C57c4BcAd3F643bd48D1F1596b` |
+| **Uniswap, pay with ETH.** An artist or agent holding only ETH gets a ready swap from the quote that turns it into exactly the review price in USDC | One new line in "How it works", shot H2 |
+| **Uniswap, curators paid in ETH or WETH.** A "Get paid in" setting on `/curator`. The swap happens in the same transaction as the decision; the 10% fee and refunds stay USDC | One new line in "How it works", shots H3 and H7 |
+| **Escrow moved to PitchEscrow v4** `0x2997…5997`. v3 `0x36fC…596b` is retired | Show v4 on Basescan. The v3 receipts still work as history |
+| **The demo playlist is set to "Get paid in: ETH"** | An accept you record now pays the curator in ETH. That's the Uniswap shot, so leave it on |
+| **Landing hero** is now two full-width lines: "Get your music heard. / Promote it with transparency." The comparison claims sit on separate lines | Only the look of S1 |
 
 ---
 
-### 0:00 – 0:10 · Hook  [an inbox of unanswered pitches, then a red "no reply"]
-An independent artist sends a track to forty playlist curators. // Most never answer. /
-And the ones you can pay usually sell placements, / which Spotify forbids.
+## Script
 
-### 0:10 – 0:18 · Pitch402  [logo, then the landing hero: "Get your music heard and promote it with transparency."]
-This is Pitch402. // Get your music heard, / and promote it with transparency.
+**Intro** (CC0 footage, about 55 s)
 
-### 0:18 – 0:32 · Why it's different  [the comparison under the hero: Credits vs USDC, then ~50% vs 90%]
-Other pitch platforms sell feedback / and refund you in credits. /
-Pitch402 sells a reply. // No answer in seventy-two hours, / and the USDC goes back to your wallet. /
-And the curator keeps ninety percent, / where Groover pays about half.
+Spotify, YouTube and Apple Music aren't going anywhere. Some think these platforms are messy, rigged,
+unfair. Yet they're robust enough.
+Rebuilding streaming, licensing or music sales at a hackathon doesn't make sense to me. After six years
+fully immersed in web3, the future I believe in isn't built on artist versus platform. It's a more
+efficient ecosystem: labels, managers, scouts, musicians and curators, all using agents. Not mere bots.
+Humans, backed by an operator that is efficient and never gets tired.
+So the question isn't how to save the artist or the music industry. It's what hyperstructures need to be
+built for this new layer of content and data.
 
-### 0:32 – 0:42 · The deal  [hero paragraph, then the 90 / 10 split figure]
-A yes puts your track on the curator's own Spotify playlist. /
-A no comes with at least twenty words on why. //
-The curator is paid the same either way, / so yes is never the easy money.
+My name is Carlos Cano, musician and digital artist from Cali, Colombia, and this is Pitch402.
 
----
+**Problem** (motion graphics, about 30 s)
 
-### 0:42 – 0:44 · Chapter 01 — The curator sets up
-*The curator sets up.*
+Playlist pitching platforms sell you a reply.
+On Groover you pay two euros and the curator gets one. If they stay silent for seven days, you get
+credits back, not cash.
+On SubmitHub, refunds are credits too, and the platform doesn't publish the curator's cut.
+You pay for feedback; placement is never guaranteed. And they're built for a person with a login, not
+for an agent.
 
-### 0:44 – 0:58  [/curator with a fresh wallet: the setup guide ticking 1, 2, 3, 4; paste a playlist link, "Connect this playlist", the Spotify consent screen]
-A curator signs in with their wallet, / opens a listing, / and connects Spotify. /
-They pick a playlist they already run. // Pitch402 adds only the tracks they accept, / to that one playlist, / and nothing else.
+**Solution** (screen, about 30 s)
 
----
+Pitch402 sells the same thing: a reply.
+A yes puts your track on the curator's own Spotify playlist.
+A no comes with at least twenty words on why.
+Either way, the curator is paid the same, so yes is never the easy money.
+And if they stay silent, your USDC goes straight back to your wallet, onchain. Anyone can trigger the
+refund.
 
-### 0:58 – 1:00 · Chapter 02 — The agent pays
-*The agent pays.*
+**How it works** (screen, about 45 s)
 
-### 1:00 – 1:16  [terminal: `npm run agent:buy`, the quote, the 402, "Paid for a review", the Basescan payment]
-An artist's agent picks a curator by genre and track record, / and asks for a quote. / Two USDC. //
-The server answers with an HTTP 402. / The agent pays it over x402, / no account, no login, /
-and the money waits in an escrow contract on Base.
+You pick a playlist and pay the curator's price: two USDC by default.
+*New:* Only hold ETH? Uniswap swaps it into exactly the price before you pay.
+The curator has seventy-two hours.
+If they accept, the track is added to their playlist automatically.
+If they decline, you get the feedback.
+If they say nothing, your money comes back in USDC, not credits.
+The curator keeps ninety percent, and Pitch402 takes ten, visible onchain.
+*New:* And curators choose how they're paid: USDC, or ETH through Uniswap, in the same transaction as
+their decision.
+Every payment is public and linked to the curator's record.
 
----
+**Close** (motion graphics + one screen, about 15 s)
 
-### 1:16 – 1:18 · Chapter 03 — The curator decides
-*The curator decides.*
-
-### 1:18 – 1:28  [/curator: the review card, "You get 1.8 USDC, either way", the decline form with a live word count]
-The curator sees the song, / the clock, / and exactly what they earn. /
-A no without twenty real words / is refused before any money moves. / So is feedback copied from an earlier review.
-
-### 1:28 – 1:40  [accept with a note → the curator's Spotify playlist, the track appears; then Basescan: 1.8 to the curator, 0.2 fee]
-They accept. / The track lands on their playlist, / through their own Spotify login. //
-Onchain, / the curator gets one point eight USDC, / and the platform keeps ten percent.
-
----
-
-### 1:40 – 1:42 · Chapter 04 — Proof
-*Proof.*
-
-### 1:42 – 1:58  [receipt card: hash = hash; `npm run agent:rate`, "Rated 4/5"; curator profile JSON]
-The decision's hash sits in the payout transaction, / so the words can't be edited later. /
-The paying wallet rates the feedback, / signed, once. //
-Every decision, / every rating, / every refund / builds the curator's public record.
+A clear price. A real refund. A public record. And the whole thing is an API, so your agent can pitch
+while you sleep.
+Pitch your track. Get a real answer. No answer, your money back.
 
 ---
 
-### 1:58 – 2:00 · Chapter 05 — Why agents
-*Why agents.*
+## Before you record
 
-### 2:00 – 2:16  [landing: "Why agents need this", the four cards in turn]
-An agent can already write the pitch. / Until now it couldn't pay a curator. /
-Here there's no account to open, / proof of what it bought, / a refund nobody can block, /
-and a record to choose by. // An agent hiring a person, / not just an API.
+1. **Two fresh reviews waiting.** Run `npm run agent:buy` twice (check the agent wallet has testnet USDC
+   first). You'll accept one and decline the other on camera.
+2. **Leave "Get paid in" on ETH** for the demo playlist. The accept then shows the Uniswap payout on
+   Basescan. Switch it to USDC only if you want a plain "1.8 USDC" transfer instead.
+3. **An empty wallet address for the ETH quote.** Any brand-new address with 0 USDC works; generate one
+   with `node -e "console.log(require('viem/accounts').privateKeyToAddress(require('viem/accounts').generatePrivateKey()))"`
+   (the key is thrown away; you only need the address). Well-known addresses like `0x…dEaD` already hold
+   USDC and answer "no swap needed".
+4. **Sign in to `/curator`** with the demo curator wallet.
+5. **Browser:** fresh profile, bookmarks bar hidden, zoom 125%, 1920×1080. A JSON viewer extension makes
+   the API shots readable.
+6. **Recording:** each shot about 10 s longer than its line. Slow scrolls; keep the mouse still when not
+   clicking.
 
-### 2:16 – 2:24 · Honest by design  [/llms.txt, "What we do not claim", into the dark closing statement]
-No invented stream counts. / No editorial playlists. / No guaranteed streams. //
-Artists pay for a decision. / Curators are paid for their judgment.
+## Shot list
 
-### 2:24 – 2:30  [logo lockup, pitch402-hackathon.vercel.app]
-Pitch402. // A fair hearing, / payable by agents.
+**Intro:** your CC0 footage plus a name card. **Problem:** motion graphics only (below).
 
----
+**Solution**
 
-## Shots to prepare
+| # | Record | Over the line |
+|---|---|---|
+| S1 | Landing: the two-line hero, then a slow scroll to "Credits vs USDC" and "~50% vs 90%" | "Pitch402 sells the same thing: a reply" |
+| S2 | The receipt card in the hero: accepted track, the curator's note, "feedback hash matches the payout transaction" | "A yes puts your track on…" |
+| S3 | The Spotify playlist with the accepted track: <https://open.spotify.com/playlist/5f27qQ2YtUAs0ucq1Mls7B> | "…their own Spotify playlist" |
+| S4 | A decline's feedback: <https://pitch402-hackathon.vercel.app/api/v1/submissions/rcpt_a851f1bdb24242aa93cc14c304031214>, zoomed on the feedback text | "A no comes with at least twenty words" |
+| S5 | The 90 / 10 split figure on the landing | "The curator is paid the same" |
 
-| Shot | How |
+**How it works**
+
+| # | Record | Over the line |
+|---|---|---|
+| H1 | Landing → Pitch portal: choose the playlist; the price shows 2 USDC | "You pick a playlist and pay…" |
+| H2 | **Uniswap, pay with ETH.** Browser on `https://pitch402-hackathon.vercel.app/api/v1/playlists/demo/quote?next=1&pay_with=ETH&payer=<empty wallet>`; zoom on `payment.funding`: `needed: true`, `usdc_out_atomic: 2000000`, the ETH amount, "Universal Router". Then cut to the live swap on Basescan, where a wallet holding only ETH received exactly 2.000000 USDC: <https://sepolia.basescan.org/tx/0xf45992b99252cb5c5759ed8eb3e012ca2069a6887b2ce93e91646f35cee0d3ff> | "Only hold ETH? Uniswap swaps it…" |
+| H3 | `/curator`, your playlist card: open the **"Get paid in"** select and show ETH, with the note under it ("swapped on Uniswap… paid in USDC instead") | Use under the new curator line, or as b-roll |
+| H4 | `/curator`: the waiting review card with its clock and "You get, either way" | "The curator has seventy-two hours" |
+| H5 | Accept the first review with a short note → the confirmation. Then refresh the Spotify playlist so the track appears | "If they accept…" |
+| H6 | Decline the second review: type slowly so the word counter passes 20, then submit | "If they decline, you get the feedback" |
+| H7 | Basescan, the accept from H5 (or the earlier one: <https://sepolia.basescan.org/tx/0x67f62b26d378638feb5bcbab0fb62df8cc1680a3d31edc522e7a66f854442171>), **Logs** tab: `ReviewDecided` with 1.8 USDC curator / 0.2 fee, then `CuratorPaidInToken` with the ETH paid out | "The curator keeps ninety percent…" and the new curator line |
+| H8 | The landing's live counters, or the v4 contract: <https://sepolia.basescan.org/address/0x299746f107AB720EF2409fD413AC349Bf9D65997> | "Every payment is public…" |
+
+The refund on silence has no screen, because it takes 72 hours. Use motion graphics there (below).
+
+**Close**
+
+| # | Record | Over the line |
+|---|---|---|
+| C1 | Terminal: `npm run agent:buy` end to end, sped up 2–3× in the edit | "…your agent can pitch while you sleep" |
+| C2 | Landing: the closing banner | Final line |
+
+## Motion graphics and b-roll (for the other chat)
+
+Use them where there's nothing real to film: the competitors, the refund, the money's path, and the close.
+Anything that looks like Pitch402's own screens stays a real screen recording.
+
+| Where | Idea |
 |---|---|
-| Curator setup guide | Sign in at `/curator` with a **fresh** wallet: the demo curator is already set up and shows "4 of 4 done". Open a playlist, paste the link of a Spotify playlist that account owns, press "Connect this playlist" |
-| Spotify consent screen | The Spotify account must be on the Spotify app's allowlist (developer dashboard → User Management), or Spotify refuses it. If you don't have a second account approved, stop the shot on the consent screen |
-| Comparison | Landing, just under the hero |
-| Why agents | Landing, top of the Agents section |
-
-## What changed from the v1/v2 video
-
-| Old line or shot | Why it goes |
-|---|---|
-| "Instant slot", "buy spot 1", tier prices (10 / 5 / 3 / 1 USDC) | Spots are no longer sold. One flat price buys a review |
-| "Buying a spot places the track" | Only an accept adds the track, and the curator chooses |
-| Paid terms (3 months, 1 year) | Removed. Nobody pays for time on a playlist |
-| "The curator is paid when the track is verified" (v2) | The curator is paid for any valid decision |
-| "Get your music heard by the right curators" | The hero now reads "Get your music heard and promote it with transparency" |
-| No comparison, no curator setup, no "why agents" | Added: credits vs USDC and ~50% vs 90%, the curator connecting their own Spotify, and why agents need this |
-
-The thumbnail keeps its "4 weeks waiting" contrast; the right-hand sign now reads "ANSWER IN 72H"
-instead of "INSTANT SLOT" (`public/pitch-thumbnail-v3.jpg`, used on the landing page). Upload the same
-file as the YouTube thumbnail so the two match.
+| Problem | Groover: "€2 paid → €1 to the curator". A 7-day clock runs out → "credits", not cash. SubmitHub: "refund: credits", "curator's cut: not published". Then a login form with "Agents: ✕" |
+| Solution, refund line | A 72-hour clock runs out; USDC flies back into the artist's wallet |
+| How it works, Uniswap | The money's path, left to right: **ETH → Uniswap → 2 USDC → escrow → curator's 1.8 → Uniswap → ETH**, with the **0.2 fee** dropping off in USDC. One line under it: "USDC inside, any side outside". A refund arrow goes back as USDC |
+| Close | "Clear price. Real refund. Public record." as three beats, then the logo and pitch402-hackathon.vercel.app |
 
 ## Claims to keep exactly as written
 
-- "seventy-two hours", "twenty words", "two USDC", "one point eight", "ten percent": all match config and
-  the live transactions.
-- "Groover pays about half": Groover's own help page, €1 of a €2 pitch. Never say "other platforms pay 50%":
-  SubmitHub does not publish its split. Do not quote either platform's user numbers.
-- "Refund you in credits": both SubmitHub and Groover refund credits when nobody answers (their help pages).
-- "Pitch402 adds only the tracks they accept": the Spotify permission is playlist-modify only, and the code
-  writes only to the playlist the curator connected, only on accept. Do not say Spotify itself limits it to one playlist.
+- **Groover:** €2 paid, €1 to the curator, credits after 7 days. That's the only competitor split we can
+  cite. Never say "other platforms pay 50%". No number for SubmitHub's cut. Use the names in text only,
+  no logos.
+- **Refunds:** only silence (or a curator passing) refunds. A decline pays the curator.
+- **Price:** two USDC by default, set by each curator. There is no "from 1 USDC".
+- **Split:** 90% to the curator, 10% to Pitch402, for a yes or a no.
+- **Uniswap:**
+  - Say "ETH", not "any token": the buyer can pay with ETH, and the curator can be paid in ETH or WETH.
+  - Say "swapped on Uniswap"; don't say "Uniswap's API". On Base Sepolia the swap is built from Uniswap's
+    onchain contracts, because the Trading API didn't route that chain.
+  - Don't read out an ETH amount: testnet prices aren't real prices.
+  - The fee and refunds stay USDC.
 - Say "onchain", one word. Say "testnet" if asked; never "mainnet".
-- Never say "streams", "plays" or "editorial" except to say we do not claim them.
+- Never say "streams", "plays" or "editorial", except to say we don't claim them.
 
-## Recording tips
-- Record each `###` block as its own take, then line each take up with its timecode in CapCut, so the
-  pauses fall on the cuts.
-- Read the numbers as they are written here ("one point eight", "seventy-two"). Spelled out, they are
-  easier to say at pace.
-- Lower the voice a little on the last line of each chapter. Land "Agents can do the whole thing." and
-  the final tagline with a full stop.
-- If a block runs long, cut the optional chapter words and the *italic* lines first, then the second
-  sentence of the block. Leave the timing alone.
-- For the Basescan shots, zoom to the Logs tab so `accepted`, `curatorAmount` and `fee` are readable.
+## Links
+
+| What | Link |
+|---|---|
+| Live site | <https://pitch402-hackathon.vercel.app> |
+| Escrow v4 (current) | <https://sepolia.basescan.org/address/0x299746f107AB720EF2409fD413AC349Bf9D65997> |
+| Escrow v3 (retired; the hero receipt is from it) | <https://sepolia.basescan.org/address/0x36fC2842515CC3C57c4BcAd3F643bd48D1F1596b> |
+| Swap: a wallet holding only ETH → exactly 2 USDC | <https://sepolia.basescan.org/tx/0xf45992b99252cb5c5759ed8eb3e012ca2069a6887b2ce93e91646f35cee0d3ff> |
+| That wallet paying for a review | <https://sepolia.basescan.org/tx/0xbddadc1d94b807bbcb29ebcb74a9c16c0996e535c5f4706e22ff4e79571884b1> |
+| Accept, curator paid in ETH | <https://sepolia.basescan.org/tx/0x67f62b26d378638feb5bcbab0fb62df8cc1680a3d31edc522e7a66f854442171> (`rcpt_638787d04d41454199bd9231a8f0d5e1`) |
+| Decline, curator paid in ETH | <https://sepolia.basescan.org/tx/0x2ffc3b754ceccc22e8f348cde474bf57983afe69ab8df7720f3b98f9c69c16a2> |
+| Decline feedback (v3) | <https://pitch402-hackathon.vercel.app/api/v1/submissions/rcpt_a851f1bdb24242aa93cc14c304031214> |
+| Playlist | <https://open.spotify.com/playlist/5f27qQ2YtUAs0ucq1Mls7B> |
+
+The thumbnail (`public/pitch-thumbnail-v3.jpg`, "ANSWER IN 72H") still fits; upload the same file to
+YouTube.

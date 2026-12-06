@@ -2,6 +2,14 @@
 
 Written for: judges and reviewers of the Pitch402 submission.
 
+## Demo video script updated for Uniswap and escrow v4
+
+| Change | Why |
+|---|---|
+| [docs/VIDEO.md](docs/VIDEO.md) now holds the project owner's own script (corrected), with two new lines: pay with ETH through Uniswap, and curators paid in ETH in the same transaction as their decision | The previous script predated the Uniswap work and was too technical for the video |
+| New shot list: the live `pay_with=ETH` quote and swap, the "Get paid in" select, `ReviewDecided` then `CuratorPaidInToken` on Basescan, the v4 contract | Every shot is something real on Base Sepolia; the demo playlist already pays in ETH |
+| Motion graphics brief and claim rules (Groover only, "ETH" not "any token", no ETH amounts read aloud) | The graphics are made in a separate chat and must not contradict the product |
+
 ## Uniswap end to end on production
 
 Run on <https://pitch402-hackathon.vercel.app> against PitchEscrow v4 on 2026-12-05. Each step checked
