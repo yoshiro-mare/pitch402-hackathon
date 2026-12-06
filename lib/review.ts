@@ -734,6 +734,19 @@ export function serializeSubmission(base: string, receipt: Receipt, playlist: Pl
       settled: receipt.settled,
       transaction: receipt.paymentReference,
       transaction_url: receipt.paymentReference?.startsWith('0x') ? explorerTx(receipt.paymentReference) : null,
+      // Paid with ETH: the Uniswap swap into USDC that came first, checked onchain (lib/funding.ts).
+      funding: receipt.funding
+        ? {
+            paid_with: receipt.funding.token,
+            amount_in_atomic: receipt.funding.amountIn,
+            amount_in: (Number(receipt.funding.amountIn) / 1e18).toString(),
+            usdc_out_atomic: receipt.funding.usdcOut,
+            swap_tx: receipt.funding.tx,
+            swap_tx_url: explorerTx(receipt.funding.tx),
+            swapped_at: receipt.funding.swappedAt,
+          }
+        : null,
+      record_funding_url: receipt.funding ? null : `${url}/funding`,
     },
     escrow: {
       contract: ESCROW_ADDRESS,

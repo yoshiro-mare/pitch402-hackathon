@@ -10,6 +10,24 @@ Written for: judges and reviewers of the Pitch402 submission.
 | Console, `/agents`, quote, `/llms.txt` and `/.well-known/agent.json` list Base Sepolia only; `?network=hsk-testnet` now returns `400 invalid_network` | One source of truth: everything reads the network list from config |
 | HashKey text dropped from README, docs/TECH.md, CLAUDE.md and the API smoke test | No claims about a network we do not offer |
 
+## Receipts show a payment made with ETH
+
+Reported by the project owner on 2026-12-05: after the first live "pay with ETH" from the pitch form, the
+receipt said "Paid 2.00 USDC". True for the escrow, which only ever holds USDC, but it hid that the
+artist paid in ETH.
+
+| Change | Why |
+|---|---|
+| `POST /api/v1/submissions/{id}/funding {"tx_hash"}` ([route](app/api/v1/submissions/[id]/funding/route.ts), [lib/funding.ts](lib/funding.ts)): records the Uniswap swap that funded the payment, as `payment.funding` on the submission (`paid_with`, `amount_in`, `usdc_out_atomic`, `swap_tx_url`) | The swap and the x402 payment are separate transactions, so the server never saw the swap |
+| Checked onchain by outcome: the tx succeeded, ETH went into the Universal Router (WETH `Deposit` to the router), at least the price in USDC reached the payer, within 30 minutes before the payment; one swap funds one review (unique index). ETH spent = wrapped − unwrapped back | The first live swap came from MetaMask's EIP-7702 smart account: a relayer sent it to the DelegationManager, so `from` was not the artist and `to` was not the router. Checking the sender would have refused a real payment |
+| The pitch form and `agent:buy --pay-with ETH` post the swap after paying, retrying while settlement lands | Both ways of paying with ETH end with the same receipt |
+| Receipt: a first step "Paid with ETH · 0.00064 ETH, swapped on Uniswap into 2.00 USDC" linking the swap, and "paid as … ETH via Uniswap" under the amount; "Your submissions" marks the row "(paid in ETH)" | What the artist actually did, with proof |
+| **Migration `008_payment_funding.sql`**: `spots.funding jsonb`. Until it runs, the endpoint answers `503 migration_pending`; reads are unaffected | Owner runs migrations |
+
+Verified locally against Base Sepolia: the real swap `0x0506…cc52` for `rcpt_44cf…` passes every check (stopped
+at the missing column, as expected before 008); a faucet transfer (`swap_not_uniswap`), another wallet's
+swap (`swap_too_small`) and an earlier review (`swap_not_for_this_payment`) are refused.
+
 ## Pitch form: one story when paying with ETH
 
 | Change | Why |

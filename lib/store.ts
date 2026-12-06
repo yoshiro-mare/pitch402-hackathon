@@ -144,6 +144,20 @@ export type Payout = {
   reason: string | null
 }
 
+/**
+ * How the artist funded the payment, when they paid with ETH: a Uniswap swap
+ * from the paying wallet into the review price in USDC, checked onchain before
+ * it is recorded (lib/funding.ts). Amounts are atomic strings: `amountIn` in
+ * wei, `usdcOut` in USDC units.
+ */
+export type Funding = {
+  token: 'ETH'
+  tx: string
+  amountIn: string
+  usdcOut: string
+  swappedAt: string
+}
+
 export function isActive(status: SubmissionStatus): boolean {
   return ACTIVE_STATUSES.includes(status)
 }
@@ -203,6 +217,8 @@ export type SoldSpot = {
   complaint: Complaint | null
   /** how the curator was paid for the decision; null until decided */
   payout: Payout | null
+  /** the artist's Uniswap swap into USDC, when they paid with ETH */
+  funding: Funding | null
 }
 
 export type Receipt = SoldSpot & {
@@ -300,6 +316,7 @@ export type SubmissionPatch = Partial<
     | 'artistRatedAt'
     | 'complaint'
     | 'payout'
+    | 'funding'
   >
 >
 
@@ -403,6 +420,7 @@ function buildReceipt(playlist: Playlist, input: SellInput, receiptId: string, a
     aiUsage: input.aiUsage,
     complaint: null,
     payout: null,
+    funding: null,
     id: receiptId,
     playlistId: playlist.id,
     currency: 'USDC',
@@ -788,6 +806,19 @@ type SpotRow = {
   ai_usage: string | null
   complaint: ComplaintRow | null
   payout: PayoutRow | null
+  funding?: FundingRow | null
+}
+
+type FundingRow = { token: 'ETH'; tx: string; amount_in: string; usdc_out: string; swapped_at: string }
+
+function toFunding(row: FundingRow | null | undefined): Funding | null {
+  if (!row) return null
+  return { token: row.token, tx: row.tx, amountIn: row.amount_in, usdcOut: row.usdc_out, swappedAt: row.swapped_at }
+}
+
+function fromFunding(f: Funding | null): FundingRow | null {
+  if (!f) return null
+  return { token: f.token, tx: f.tx, amount_in: f.amountIn, usdc_out: f.usdcOut, swapped_at: f.swappedAt }
 }
 
 type PayoutRow = {
@@ -912,6 +943,8 @@ function toSold(row: SpotRow): SoldSpot {
     complaint: toComplaint(row.complaint),
     // Absent before migration 007 ran: read as "not recorded".
     payout: toPayout(row.payout),
+    // Absent before migration 008 ran: read as "not recorded".
+    funding: toFunding(row.funding),
   }
 }
 
@@ -1088,6 +1121,7 @@ const postgres = {
     if (patch.artistRatedAt !== undefined) row.artist_rated_at = patch.artistRatedAt
     if (patch.complaint !== undefined) row.complaint = fromComplaint(patch.complaint)
     if (patch.payout !== undefined) row.payout = fromPayout(patch.payout)
+    if (patch.funding !== undefined) row.funding = fromFunding(patch.funding)
     const { error } = await db().from('spots').update(row).eq('id', receiptId)
     if (error) throw new Error(`updateSubmission: ${error.message}`)
     if (patch.status !== undefined) {

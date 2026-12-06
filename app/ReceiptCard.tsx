@@ -111,7 +111,13 @@ export type ReceiptData = {
   track_uri: string
   track: { name: string; artist: string; album_image: string | null; url: string } | null
   payer?: string | null
-  payment: { network_name: string; settled: boolean; transaction?: string | null }
+  payment: {
+    network_name: string
+    settled: boolean
+    transaction?: string | null
+    /** paid with ETH: the Uniswap swap into USDC that came first, checked onchain */
+    funding?: { paid_with: string; amount_in: string; usdc_out_atomic: string; swap_tx: string; swap_tx_url: string | null } | null
+  }
   escrow: {
     open_tx_url: string | null
     close_tx_url: string | null
@@ -204,9 +210,20 @@ export default function ReceiptCard({ initial, tx, wallet }: { initial: ReceiptD
   }
 
   const onSpotify = r.spotify.status === 'placed'
+  const funded = r.payment.funding ?? null
   const steps: { title: string; detail: string; state: StepState; href?: string | null }[] = [
+    ...(funded
+      ? [
+          {
+            title: `Paid with ${funded.paid_with}`,
+            detail: `${Number(funded.amount_in).toPrecision(2)} ${funded.paid_with}, swapped on Uniswap into ${usd(Number(funded.usdc_out_atomic) / 1e6)} USDC (testnet price)`,
+            state: 'done' as StepState,
+            href: funded.swap_tx_url,
+          },
+        ]
+      : []),
     {
-      title: 'Paid',
+      title: funded ? 'USDC payment signed' : 'Paid',
       detail: r.payment.settled || settledTx ? `${usd(r.amount_paid)} ${r.currency} on ${r.payment.network_name}` : 'Settling onchain…',
       state: r.payment.settled || settledTx ? 'done' : 'now',
       href: settledTx ? `${EXPLORER}/tx/${settledTx}` : null,
@@ -284,6 +301,12 @@ export default function ReceiptCard({ initial, tx, wallet }: { initial: ReceiptD
           <div style={{ font: `30px ${MONO}`, letterSpacing: '-0.03em', marginTop: 6 }}>{usd(r.amount_paid)}</div>
           <div style={{ font: `11px ${MONO}`, color: MUTED, marginTop: 4 }}>
             {r.currency} · {paidOut ? 'paid for the review' : refunded ? 'refunded in full' : 'held until a decision'}
+            {funded && (
+              <>
+                <br />
+                paid as {Number(funded.amount_in).toPrecision(2)} {funded.paid_with} via Uniswap
+              </>
+            )}
           </div>
         </div>
       </div>

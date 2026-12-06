@@ -100,7 +100,7 @@ async function main() {
   const privy = privyClient()
 
   // Step 1b (optional): fund. Swap ETH into exactly the price in USDC through Uniswap.
-  if (payWith) await fundWithUniswap(privy, walletId, quote.payment?.funding)
+  const swapHash = payWith ? await fundWithUniswap(privy, walletId, quote.payment?.funding) : null
 
   // Step 2: pay. wrapFetchWithPayment does the 402 dance — the first request
   // comes back 402 with payment requirements, the Privy wallet signs an
@@ -138,7 +138,35 @@ async function main() {
   if (settlement && (settlement as any).transaction) {
     console.log(`  payment   https://sepolia.basescan.org/tx/${(settlement as any).transaction}`)
   }
+  if (swapHash) await recordFunding(body.submission_url, swapHash)
   console.log(`  once decided, rate the feedback: npm run agent:rate -- --submission ${body.submission_id} --usefulness <1-5>`)
+}
+
+/**
+ * Tell the server which Uniswap swap funded this payment, so the receipt says
+ * "paid with ETH". The server checks the swap onchain; it needs the settled
+ * payer, so retry for a few seconds while settlement lands.
+ */
+async function recordFunding(submissionUrl: string, hash: string) {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    await new Promise((r) => setTimeout(r, 3000))
+    const res = await fetch(`${submissionUrl}/funding`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ tx_hash: hash }),
+    })
+    if (res.ok) {
+      const sub = (await res.json()) as Record<string, any>
+      console.log(`  paid with ${sub.payment?.funding?.amount_in} ETH, swapped on Uniswap (recorded on the receipt)`)
+      return
+    }
+    const err = (await res.json().catch(() => null)) as Record<string, any> | null
+    if (err?.error?.code !== 'payment_not_settled' && err?.error?.code !== 'swap_not_found') {
+      console.log(`  swap not recorded on the receipt: ${err?.error?.message ?? res.status}`)
+      return
+    }
+  }
+  console.log('  swap not recorded on the receipt yet: the payment had not settled. The payment itself is fine.')
 }
 
 /**
@@ -147,13 +175,13 @@ async function main() {
  * Sepolia only, ETH value under the cap. Waits for the receipt so the USDC is
  * in the wallet before the 402 is signed.
  */
-async function fundWithUniswap(privy: ReturnType<typeof privyClient>, walletId: string, funding: Record<string, any> | undefined) {
+async function fundWithUniswap(privy: ReturnType<typeof privyClient>, walletId: string, funding: Record<string, any> | undefined): Promise<string | null> {
   if (!funding?.available) {
     throw new Error(`Uniswap funding unavailable: ${funding?.reason ?? 'no funding block in the quote'}${funding?.detail ? ` (${funding.detail})` : ''}`)
   }
   if (!funding.needed) {
     console.log(`Funding ${funding.message}`)
-    return
+    return null
   }
   const tx = funding.transaction as { to: string; data: Hex; value: string; chain_id: number }
   const maxWei = parseEther(optionalEnv('PITCH402_AGENT_MAX_SWAP_ETH') ?? '0.01')
@@ -179,6 +207,7 @@ async function fundWithUniswap(privy: ReturnType<typeof privyClient>, walletId: 
   if (receipt.status !== 'success') throw new Error(`Uniswap swap reverted: https://sepolia.basescan.org/tx/${sent.hash}. Re-run to re-quote.`)
   console.log(`        swapped https://sepolia.basescan.org/tx/${sent.hash}`)
   console.log()
+  return sent.hash
 }
 
 main().catch((err: unknown) => {

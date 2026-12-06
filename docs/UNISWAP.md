@@ -34,7 +34,12 @@ GET /api/v1/playlists/{id}/quote?next=1&pay_with=ETH&payer=0x<wallet>
 | `provider` | `uniswap_trading_api`, or `uniswap_v3_onchain` when the API could not route (see below) |
 | `transaction` | `{to, data, value, chain_id}`, always to the Universal Router 2.1.2 `0x8702…2650` |
 
-The buyer sends the transaction, waits for it, then answers the 402 exactly as before. The buyer
+The buyer sends the transaction, waits for it, then answers the 402 exactly as before. Afterwards it
+posts the swap's hash to `POST /api/v1/submissions/{id}/funding`, so the receipt can say "paid with
+ETH". The server checks the outcome onchain ([lib/funding.ts](../lib/funding.ts)): ETH went into the
+Universal Router, at least the price in USDC reached the payer, within 30 minutes before the payment,
+and the swap funds no other review. It does not check who sent the transaction: smart accounts
+(MetaMask's EIP-7702 account) have a relayer send it. Stored as `spots.funding` (migration 008). The buyer
 agent does this with `npm run agent:buy -- --pay-with ETH`
 ([agent/buy-spot.ts](../agent/buy-spot.ts), `fundWithUniswap`).
 

@@ -121,6 +121,7 @@ Default network is base-sepolia. USDC has 6 decimals.
 - POST ${base}/api/v1/playlists/{id}/spots/{n}      (x402 gated; n = slot from the quote)
 - GET ${base}/api/v1/submissions?payer=0x...     (every review a wallet paid for, newest first)
 - GET ${base}/api/v1/submissions/{id}
+- POST ${base}/api/v1/submissions/{id}/funding      (record the Uniswap swap that funded a pay-with-ETH payment; checked onchain)
 - POST ${base}/api/v1/submissions/{id}/rate         (paying wallet: rate the feedback 1-5, signed)
 - POST ${base}/api/v1/submissions/{id}/complain     (paying wallet: report a bad review, signed, within ${COMPLAINTS.windowDays} days)
 - GET ${base}/api/v1/stats                          (platform totals: reviews decided, USDC paid and refunded, response time)
@@ -153,7 +154,9 @@ Without a payment it answers HTTP 402 with x402 requirements; pay and retry.
 
 Paying in ETH? Add &pay_with=ETH&payer=0x<your wallet> to the quote.
 payment.funding then carries a ready Uniswap swap (exact output) that puts
-exactly the price in USDC in that wallet, whatever USDC it already holds. Send it, wait for it, then
+exactly the price in USDC in that wallet, whatever USDC it already holds.
+After paying, POST {"tx_hash":"0x<swap>"} to /api/v1/submissions/{id}/funding so the
+receipt records that it was paid with ETH (checked onchain). Send it, wait for it, then
 pay the 402 as usual. The review stays priced and escrowed in USDC.
 
 ## What paying does

@@ -122,7 +122,8 @@ export default function MySubmissions({ wallet, refreshKey, onOpen }: { wallet: 
                     {r.track?.artist && <span style={{ color: MUTED, fontWeight: 400 }}> · {r.track.artist}</span>}
                   </div>
                   <div style={{ font: `11px ${MONO}`, color: MUTED, marginTop: 4 }}>
-                    {r.playlist_name ?? 'Playlist'} · {r.amount_paid} {r.currency} · paid {when(r.added_at)}
+                    {r.playlist_name ?? 'Playlist'} · {r.amount_paid} {r.currency}
+                    {r.payment?.funding ? ` (paid in ${r.payment.funding.paid_with})` : ''} · paid {when(r.added_at)}
                     {pending ? (r.overdue ? ' · past deadline, refund due' : ` · decision by ${when(r.deadline)}`) : r.decided_at ? ` · decided ${when(r.decided_at)}` : ''}
                   </div>
                 </div>

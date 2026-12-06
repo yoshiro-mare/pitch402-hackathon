@@ -331,6 +331,7 @@ export default function Demo() {
         send it from this wallet, wait for it, then sign the USDC payment as
         usual. Choosing ETH always swaps the whole price, whatever USDC the wallet holds.
       */
+      let swapHash: string | null = null
       if (payWith === 'ETH') {
         const plan = await fundingFor(wallet)
         if (!plan?.available) {
@@ -340,7 +341,8 @@ export default function Demo() {
         if (plan.needed && plan.transaction) {
           setSwapping(true)
           try {
-            setSwapTx(await sendFundingSwap(wallet, plan.transaction))
+            swapHash = await sendFundingSwap(wallet, plan.transaction)
+            setSwapTx(swapHash)
           } finally {
             setSwapping(false)
           }
@@ -375,6 +377,25 @@ export default function Demo() {
             if (again) {
               setReceipt(again)
               if (again.payment?.transaction) setTx(again.payment.transaction)
+            }
+            // Paid with ETH: tell the server which swap funded this payment, so the
+            // receipt shows it. The server checks it onchain (lib/funding.ts). It
+            // needs the settled payer, so retry briefly while settlement lands.
+            if (swapHash) {
+              for (let attempt = 0; attempt < 6; attempt++) {
+                const res = await fetch(`${data.receipt_url}/funding`, {
+                  method: 'POST',
+                  headers: { 'content-type': 'application/json' },
+                  body: JSON.stringify({ tx_hash: swapHash }),
+                })
+                if (res.ok) {
+                  setReceipt(await res.json())
+                  break
+                }
+                const err = await res.json().catch(() => null)
+                if (err?.error?.code !== 'payment_not_settled' && err?.error?.code !== 'swap_not_found') break
+                await new Promise((r) => setTimeout(r, 3000))
+              }
             }
           } catch {
             // The receipt we already have is still correct about the purchase.

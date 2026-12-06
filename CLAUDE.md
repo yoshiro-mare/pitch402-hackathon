@@ -37,6 +37,7 @@ Legacy statuses (v2 placed/rejected/completed, v1 legacy) are history; keep them
 - GET /api/v1/submissions?payer=0x…   (every review a wallet paid for)
 - GET /api/v1/submissions/:id   (receipts/:id is an alias)
 - POST /api/v1/submissions/:id/accept | reject | cancel   (curator)
+- POST /api/v1/submissions/:id/funding   (record the Uniswap swap behind a pay-with-ETH payment; checked onchain)
 - POST /api/v1/submissions/:id/rate   (paying wallet, signed)
 - POST /api/v1/submissions/:id/complain   (paying wallet, signed, within 7 days)
 - POST /api/v1/submissions/:id/complaint/resolve   (operator only)

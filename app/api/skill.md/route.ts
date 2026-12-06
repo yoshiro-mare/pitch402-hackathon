@@ -84,7 +84,8 @@ To pay in ETH, add \`&pay_with=ETH&payer=<wallet>\` to the quote.
 \`payment.funding.transaction\` is a Uniswap swap (to the Universal Router on Base
 Sepolia) that delivers exactly the price in USDC to that wallet, whatever USDC it
 already holds. Send it, wait for the receipt, then pay. Tell the user the ETH
-amount before swapping.
+amount before swapping. After paying, \`POST {submission_url}/funding\` with
+\`{"tx_hash":"0x<swap>"}\` so the receipt shows it was paid with ETH.
 
 ## 3. Pay
 

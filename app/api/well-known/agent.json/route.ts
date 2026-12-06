@@ -122,6 +122,11 @@ export async function GET(req: NextRequest) {
       },
       {
         method: 'POST',
+        path: '/api/v1/submissions/{id}/funding',
+        description: 'After paying with ETH: { "tx_hash": "0x…" } records the Uniswap swap that funded the payment. Checked onchain: ETH into the Universal Router, at least the price in USDC to the payer, shortly before the payment.',
+      },
+      {
+        method: 'POST',
         path: '/api/v1/submissions/{id}/rate',
         description: 'The paying wallet rates the feedback 1-5, once: { usefulness, signature } over decision.rate.message.',
       },
