@@ -102,7 +102,7 @@ Pitch your track. Get a real answer. No answer, your money back.
 | # | Record | Over the line |
 |---|---|---|
 | S1 | Landing: the two-line hero, then a slow scroll to "Credits vs USDC" and "~50% vs 90%" | "Pitch402 sells the same thing: a reply" |
-| S2 | The receipt card in the hero: accepted track, the curator's note, "feedback hash matches the payout transaction" | "A yes puts your track on…" |
+| S2 | The receipt card in the hero (a v4 review): accepted track, the curator's note, "curator paid 1.8 USDC as 0.00055 ETH via Uniswap", "feedback hash matches the payout transaction" | "A yes puts your track on…" |
 | S3 | The Spotify playlist with the accepted track: <https://open.spotify.com/playlist/5f27qQ2YtUAs0ucq1Mls7B> | "…their own Spotify playlist" |
 | S4 | A decline's feedback: <https://pitch402-hackathon.vercel.app/api/v1/submissions/rcpt_a851f1bdb24242aa93cc14c304031214>, zoomed on the feedback text | "A no comes with at least twenty words" |
 | S5 | The 90 / 10 split figure on the landing (the Uniswap line sits just left of it, under the price; good b-roll for the two Uniswap lines too) | "The curator is paid the same" |
@@ -165,7 +165,7 @@ Anything that looks like Pitch402's own screens stays a real screen recording.
 |---|---|
 | Live site | <https://pitch402-hackathon.vercel.app> |
 | Escrow v4 (current) | <https://sepolia.basescan.org/address/0x299746f107AB720EF2409fD413AC349Bf9D65997> |
-| Escrow v3 (retired; the hero receipt is from it) | <https://sepolia.basescan.org/address/0x36fC2842515CC3C57c4BcAd3F643bd48D1F1596b> |
+| Escrow v3 (retired) | <https://sepolia.basescan.org/address/0x36fC2842515CC3C57c4BcAd3F643bd48D1F1596b> |
 | Swap: a wallet holding only ETH → exactly 2 USDC | <https://sepolia.basescan.org/tx/0xf45992b99252cb5c5759ed8eb3e012ca2069a6887b2ce93e91646f35cee0d3ff> |
 | That wallet paying for a review | <https://sepolia.basescan.org/tx/0xbddadc1d94b807bbcb29ebcb74a9c16c0996e535c5f4706e22ff4e79571884b1> |
 | Accept, curator paid in ETH | <https://sepolia.basescan.org/tx/0x67f62b26d378638feb5bcbab0fb62df8cc1680a3d31edc522e7a66f854442171> (`rcpt_638787d04d41454199bd9231a8f0d5e1`) |

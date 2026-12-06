@@ -10,6 +10,12 @@ Written for: judges and reviewers of the Pitch402 submission.
 | Console, `/agents`, quote, `/llms.txt` and `/.well-known/agent.json` list Base Sepolia only; `?network=hsk-testnet` now returns `400 invalid_network` | One source of truth: everything reads the network list from config |
 | HashKey text dropped from README, docs/TECH.md, CLAUDE.md and the API smoke test | No claims about a network we do not offer |
 
+## Hero receipt: a v4 review
+
+| Change | Why |
+|---|---|
+| The landing's hero card now shows `rcpt_638787d04d41454199bd9231a8f0d5e1`, a PitchEscrow v4 accept whose curator was paid in ETH, and says so: "curator paid 1.8 USDC as 0.00055 ETH via Uniswap" ([app/HeroReceipt.tsx](app/HeroReceipt.tsx)). Snapshot fallback updated to match; the hash check still runs on the card | It showed the retired v3 example (reported by the project owner before recording the demo) |
+
 ## Receipts show a payment made with ETH
 
 Reported by the project owner on 2026-12-05: after the first live "pay with ETH" from the pitch form, the

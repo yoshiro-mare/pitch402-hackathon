@@ -5,7 +5,10 @@
  *
  * It reads the live submission from the same API an agent reads. Where that
  * record does not exist (local dev, the in-memory store) it renders the same
- * submission from a snapshot taken from production on 2026-12-05. Either way
+ * submission from a snapshot taken from production on 2026-12-05. It is a
+ * PitchEscrow v4 review whose curator chose to be paid in ETH, so the card
+ * also shows the Uniswap payout (the v3 example it replaced is still readable
+ * at /api/v1/submissions/rcpt_1649b4cde4c94c3785d1e6e127336913). Either way
  * every link points at the real transactions and the real playlist.
  *
  * "Feedback hash matches" is checked here, not asserted: the card hashes the
@@ -16,7 +19,7 @@ import { useEffect, useState } from 'react'
 import { keccak256, stringToBytes, type Hex } from 'viem'
 import { ACCENT, Art, BAD, BG, DIM, INK, LINE, LINE_2, MONO, MUTED, MUTED_2, OK, PANEL } from './ui'
 
-const SUBMISSION_ID = 'rcpt_1649b4cde4c94c3785d1e6e127336913'
+const SUBMISSION_ID = 'rcpt_638787d04d41454199bd9231a8f0d5e1'
 
 type View = {
   track: string
@@ -36,28 +39,31 @@ type View = {
   payoutUrl: string | null
   playlistUrl: string | null
   artistRating: number | null
+  /** the curator's share as it was paid: "0.00055 ETH via Uniswap", or null when paid in USDC */
+  paidAs: string | null
 }
 
 /** Production, 2026-12-05. Same fields the live call would fill. */
 const SNAPSHOT: View = {
-  track: 'Blinding Lights',
-  artist: 'The Weeknd',
-  art: 'https://i.scdn.co/image/ab67616d000048518863bc11d2aa12b54f5aeb36',
-  trackUrl: 'https://open.spotify.com/track/0VjIjW4GlUZAMYd2vXMi3b',
+  track: 'Never Gonna Give You Up',
+  artist: 'Rick Astley',
+  art: 'https://i.scdn.co/image/ab67616d00004851baf89eb11ec7c657805d2da0',
+  trackUrl: 'https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT',
   status: 'accepted',
   paid: '2',
   currency: 'USDC',
   curatorGets: '1.8',
   fee: '0.2',
-  feedback: 'Bright synth hook that fits the late-night energy of this playlist. Adding it.',
+  feedback: 'Strong hook and clean mix, fits the late-night rotation well.',
   fit: 4,
-  hash: '0x06d13551b535f9ae6d3fd26c4f055bbdbd8a4b0a1d1a3bc0152d3c9917f89408',
+  hash: '0xfe6bd06c80e3561c436a1637e3eda120494722e93c561b38ee0253843a1a307a',
   preimage:
-    '{"v":3,"submission_id":"rcpt_1649b4cde4c94c3785d1e6e127336913","accepted":true,"fit_rating":4,"feedback":"Bright synth hook that fits the late-night energy of this playlist. Adding it."}',
-  paymentUrl: 'https://sepolia.basescan.org/tx/0x861fd6c6481be5d35715d7dd1060289138df46819e495b74b41ecaf485ccd829',
-  payoutUrl: 'https://sepolia.basescan.org/tx/0x1985cb9a9683e2108983e7ad68b3a807afef3902ff826a4e8219de9fb5058733',
+    '{"v":3,"submission_id":"rcpt_638787d04d41454199bd9231a8f0d5e1","accepted":true,"fit_rating":4,"feedback":"Strong hook and clean mix, fits the late-night rotation well."}',
+  paymentUrl: 'https://sepolia.basescan.org/tx/0x64d6096deadc9f3bf5887a482056c1294f950e879887911f84ec78ba6bf1c015',
+  payoutUrl: 'https://sepolia.basescan.org/tx/0x67f62b26d378638feb5bcbab0fb62df8cc1680a3d31edc522e7a66f854442171',
   playlistUrl: 'https://open.spotify.com/playlist/5f27qQ2YtUAs0ucq1Mls7B',
-  artistRating: 5,
+  artistRating: null,
+  paidAs: '0.00055 ETH via Uniswap',
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the API's JSON, read defensively */
@@ -83,6 +89,10 @@ function fromApi(d: any): View | null {
     payoutUrl: d.escrow?.close_tx_url ?? null,
     playlistUrl: d.spotify?.playlist_url ?? null,
     artistRating: dec.artist_rating ?? null,
+    paidAs:
+      d.escrow?.payout?.status === 'swapped' && d.escrow.payout.amount_out_atomic
+        ? `${(Number(d.escrow.payout.amount_out_atomic) / 1e18).toPrecision(2)} ${d.escrow.payout.paid_in} via Uniswap`
+        : null,
   }
 }
 /* eslint-enable @typescript-eslint/no-explicit-any */
@@ -122,7 +132,7 @@ export default function HeroReceipt() {
   const accepted = v.status === 'accepted'
   const decided = accepted || v.status === 'declined'
   const verdict = decided
-    ? `${accepted ? 'Accepted' : 'Declined'}${v.curatorGets ? ` · curator paid ${v.curatorGets} ${v.currency}` : ''}`
+    ? `${accepted ? 'Accepted' : 'Declined'}${v.curatorGets ? ` · curator paid ${v.curatorGets} ${v.currency}${v.paidAs ? ` as ${v.paidAs}` : ''}` : ''}`
     : v.status.replace(/_/g, ' ')
 
   return (
