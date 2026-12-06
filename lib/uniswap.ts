@@ -105,12 +105,7 @@ async function call<T>(path: string, body: unknown, headers: Record<string, stri
 
 export type FundingPlan =
   | {
-      needed: false
-      pay_with: PayWithSymbol
-      usdc_balance_atomic: string
-      message: string
-    }
-  | {
+      /** Always true since 2026-12-05: choosing ETH swaps the whole price, whatever USDC the wallet holds. Kept for older clients. */
       needed: true
       /** trading_api: Uniswap's hosted router. v3_onchain: QuoterV2 + Universal Router, built here when the API cannot route. */
       provider: 'uniswap_trading_api' | 'uniswap_v3_onchain'
@@ -118,7 +113,7 @@ export type FundingPlan =
       pay_with: PayWithSymbol
       chain_id: number
       usdc_balance_atomic: string
-      /** USDC the swap delivers: the review price minus what the wallet already holds. */
+      /** USDC the swap delivers: the whole review price. */
       usdc_out_atomic: string
       amount_in: { atomic: string; formatted: string; max_atomic: string | null; symbol: string }
       slippage_percent: number
@@ -131,9 +126,11 @@ export type FundingPlan =
     }
 
 /**
- * A swap that puts exactly the missing USDC in `payer`'s wallet, paid with
- * `payWith`. Reads the wallet's USDC balance first, so a wallet that already
- * holds part of the price only swaps for the rest.
+ * A swap that puts exactly the review price in USDC in `payer`'s wallet, paid
+ * with `payWith`. Always the whole price: a buyer who chooses ETH pays in ETH,
+ * even if the wallet also holds USDC (decided with the project owner,
+ * 2026-12-05; it used to swap only the shortfall). The balance is still
+ * reported, for information.
  */
 export async function fundingPlan(input: {
   payer: Address
@@ -148,15 +145,7 @@ export async function fundingPlan(input: {
     args: [input.payer],
   })
   const price = BigInt(input.amountAtomic)
-  const shortfall = price > balance ? price - balance : 0n
-  if (shortfall === 0n) {
-    return {
-      needed: false,
-      pay_with: input.payWith,
-      usdc_balance_atomic: balance.toString(),
-      message: 'This wallet already holds enough USDC for the review. No swap needed; answer the 402 directly.',
-    }
-  }
+  const shortfall = price
 
   const common = {
     needed: true as const,

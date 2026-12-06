@@ -80,11 +80,10 @@ Check \`ai_policy\`. If the user's track was made with AI, say how
 (\`assisted\` or \`generated\`) and do not pitch it to a playlist whose policy
 excludes it. Never misstate AI use to get past a policy.
 
-If the wallet holds ETH but not enough USDC, add
-\`&pay_with=ETH&payer=<wallet>\` to the quote. \`payment.funding.transaction\` is a
-Uniswap swap (to the Universal Router on Base Sepolia) that delivers exactly the
-missing USDC to that wallet. Send it, wait for the receipt, then pay. If
-\`funding.needed\` is false the wallet already has enough. Tell the user the ETH
+To pay in ETH, add \`&pay_with=ETH&payer=<wallet>\` to the quote.
+\`payment.funding.transaction\` is a Uniswap swap (to the Universal Router on Base
+Sepolia) that delivers exactly the price in USDC to that wallet, whatever USDC it
+already holds. Send it, wait for the receipt, then pay. Tell the user the ETH
 amount before swapping.
 
 ## 3. Pay

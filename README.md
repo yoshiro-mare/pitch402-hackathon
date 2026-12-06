@@ -186,10 +186,10 @@ curl -si -X POST "$BASE/api/v1/playlists/demo/spots/1" -H 'content-type: applica
 # 4. Pay for real with the autonomous buyer (Privy agent wallet, testnet USDC)
 npm run agent:buy
 
-# 5. Hold ETH instead of USDC? The quote carries a ready Uniswap swap for exactly the missing USDC
+# 5. Pay in ETH? The quote carries a ready Uniswap swap for exactly the price in USDC
 curl -s "$BASE/api/v1/playlists/demo/quote?next=1&pay_with=ETH&payer=0xYourWallet" | jq '.payment.funding'
 npm run agent:allow-uniswap          # once: let the agent wallet call the Universal Router
-npm run agent:buy -- --pay-with ETH  # swaps if it is short of USDC, then pays the 402
+npm run agent:buy -- --pay-with ETH  # swaps ETH for the price, then pays the 402
 ```
 
 Then sign in at `/curator` as the playlist's curator, accept with a note or decline with feedback, and

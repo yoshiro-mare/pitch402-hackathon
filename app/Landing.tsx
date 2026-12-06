@@ -268,12 +268,12 @@ export default function Landing() {
             </p>
             {/*
               Uniswap sits at both edges of the escrow (docs/UNISWAP.md): a buyer
-              holding only ETH gets a swap into the exact USDC price from the quote,
+              choosing ETH gets a swap into the exact USDC price from the quote,
               and a curator can take their share in ETH, swapped in the decision's
               own transaction. Inside the escrow everything stays USDC.
             */}
             <p style={{ margin: '14px 0 0', fontSize: 16, lineHeight: 1.6, color: MUTED_2, maxWidth: '34em' }}>
-              <span style={{ color: INK, fontWeight: 700 }}>Only hold ETH?</span> Uniswap swaps it into exactly the price before you pay. Curators can be
+              <span style={{ color: INK, fontWeight: 700 }}>Rather pay in ETH?</span> Uniswap swaps it into exactly the price before you pay. Curators can be
               paid in ETH too, swapped on Uniswap in the same transaction as their decision. The fee and refunds stay in USDC.{' '}
               <a className="lnk" href={`${SOURCE}/blob/main/docs/UNISWAP.md`} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline', textDecorationColor: LINE_2, textUnderlineOffset: 3 }}>
                 How it works
@@ -374,7 +374,7 @@ export default function Landing() {
           </div>
           <div style={{ display: 'flex', flexDirection: 'column' }}>
             <Step n="01" title="Ask the price" body="One call returns the review price, the curator’s record, the playlist’s AI policy, and the exact URL to call next." />
-            <Step n="02" title="Answer the 402" body="The server demands payment in USDC with signed requirements. The wallet signs the amount it was quoted, and the money waits in escrow. Holding ETH instead? Add pay_with=ETH to the quote and it returns a Uniswap swap for exactly the missing USDC." />
+            <Step n="02" title="Answer the 402" body="The server demands payment in USDC with signed requirements. The wallet signs the amount it was quoted, and the money waits in escrow. Paying in ETH? Add pay_with=ETH to the quote and it returns a Uniswap swap for exactly the price in USDC." />
             <Step n="03" title="Read the decision" body="Poll the submission: accepted or declined, with feedback whose hash is in the payout transaction. Rate it with one signature. Silence refunds." last />
           </div>
         </div>

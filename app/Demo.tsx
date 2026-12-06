@@ -155,7 +155,7 @@ export default function Demo() {
   const [paying, setPaying] = useState(false)
   const [showAgent, setShowAgent] = useState(false)
   const [tx, setTx] = useState<string | null>(null)
-  /** USDC, or ETH swapped into exactly the missing USDC on Uniswap before the usual x402 payment. */
+  /** USDC, or ETH swapped into exactly the price in USDC on Uniswap before the usual x402 payment. */
   const [payWith, setPayWith] = useState<'USDC' | 'ETH'>('USDC')
   const [funding, setFunding] = useState<Funding | null>(null)
   const [eth, setEth] = useState<number | null>(null)
@@ -329,7 +329,7 @@ export default function Demo() {
       /*
         Pay with ETH: ask for a fresh swap (quotes go stale within a minute),
         send it from this wallet, wait for it, then sign the USDC payment as
-        usual. Nothing is swapped when the wallet already holds the price.
+        usual. Choosing ETH always swaps the whole price, whatever USDC the wallet holds.
       */
       if (payWith === 'ETH') {
         const plan = await fundingFor(wallet)
@@ -545,7 +545,7 @@ export default function Demo() {
             title="Pay with"
             hint={
               payWith === 'ETH'
-                ? 'Your wallet first sends one Uniswap swap that turns ETH into exactly the USDC you are missing (gas in ETH), then you sign the USDC payment as usual. The review is still priced, held and refunded in USDC.'
+                ? 'Your wallet first sends one Uniswap swap that turns ETH into exactly the review price in USDC (gas in ETH), then you sign the USDC payment as usual. The review is still priced, held and refunded in USDC.'
                 : 'USDC on Base Sepolia. You sign an authorization: no ETH, no gas.'
             }
           >
@@ -619,12 +619,10 @@ export default function Demo() {
                     'Checking the Uniswap quote…'
                   ) : !funding.available ? (
                     <span style={{ color: WARN }}>Paying with ETH is unavailable right now.</span>
-                  ) : funding.needed && funding.amount_in ? (
-                    <>
-                      Uniswap swaps about {ethShort(funding.amount_in.formatted)} ETH into {Number(funding.usdc_out_atomic) / 1e6} USDC first (testnet price).{' '}
-                    </>
                   ) : (
-                    'You already hold enough USDC: no swap needed. '
+                    <>
+                      Uniswap swaps about {ethShort(funding.amount_in?.formatted ?? '0')} ETH into {Number(funding.usdc_out_atomic) / 1e6} USDC first (testnet price).{' '}
+                    </>
                   )
                 ) : (
                   'You sign an authorization, not a transaction: no ETH, no gas. '

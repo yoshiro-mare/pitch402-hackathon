@@ -28,8 +28,8 @@ GET /api/v1/playlists/{id}/quote?next=1&pay_with=ETH&payer=0x<wallet>
 
 | Field | Meaning |
 |---|---|
-| `needed` | `false` if the wallet already holds enough USDC. Then there is nothing to swap |
-| `usdc_out_atomic` | USDC the swap delivers: the price minus the wallet's current balance |
+| `needed` | Always `true`: choosing ETH swaps the whole price, whatever USDC the wallet holds (until 2026-12-05 it swapped only the shortfall) |
+| `usdc_out_atomic` | USDC the swap delivers: the whole review price |
 | `amount_in` | ETH it costs, and `max_atomic`, the most it may spend after slippage (2% by default) |
 | `provider` | `uniswap_trading_api`, or `uniswap_v3_onchain` when the API could not route (see below) |
 | `transaction` | `{to, data, value, chain_id}`, always to the Universal Router 2.1.2 `0x8702…2650` |
@@ -74,7 +74,7 @@ Reported in [FEEDBACK.md](../FEEDBACK.md). The response says which route was use
   (`provider: uniswap_v3_onchain`): it then held exactly **2.000000 USDC**, spent 0.000616 ETH on the
   swap, and got the unspent margin back. 162,389 gas.
 - `pay_with=DOGE` answers `400 pay_with_unsupported`; `pay_with` without `payer` answers
-  `400 payer_required`; a wallet that already holds the price gets `needed: false`.
+  `400 payer_required`.
 
 ## Get paid in what you want
 

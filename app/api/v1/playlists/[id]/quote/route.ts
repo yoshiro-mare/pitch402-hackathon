@@ -42,7 +42,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   const network = networkFor(resolved.network)
 
   // Optional: the buyer holds ETH, not USDC. ?pay_with=ETH&payer=0x... adds a
-  // ready Uniswap swap that puts the exact missing USDC in the payer's wallet.
+  // ready Uniswap swap that puts exactly the price in USDC in the payer's wallet.
   const payWithParam = search.get('pay_with')
   const payerParam = search.get('payer')
   const payWith = payWithParam === null || payWithParam.toUpperCase() === 'USDC' ? null : payWithParam.toUpperCase()

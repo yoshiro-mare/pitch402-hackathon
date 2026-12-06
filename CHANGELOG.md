@@ -10,6 +10,19 @@ Written for: judges and reviewers of the Pitch402 submission.
 | Console, `/agents`, quote, `/llms.txt` and `/.well-known/agent.json` list Base Sepolia only; `?network=hsk-testnet` now returns `400 invalid_network` | One source of truth: everything reads the network list from config |
 | HashKey text dropped from README, docs/TECH.md, CLAUDE.md and the API smoke test | No claims about a network we do not offer |
 
+## Pay with ETH always swaps; video shot for "Your submissions"
+
+Decided with the project owner on 2026-12-05.
+
+| Change | Why |
+|---|---|
+| `pay_with=ETH` now always swaps the **whole** price into USDC, whatever USDC the wallet already holds. `needed` is always `true`; `usdc_balance_atomic` is still reported ([lib/uniswap.ts](lib/uniswap.ts) `fundingPlan`). Same for the pitch form and `agent:buy --pay-with ETH` | Choosing ETH should mean paying in ETH. Before, a wallet holding USDC got "no swap needed" and paid in USDC, which surprised the owner in a live test |
+| Wording updated where it said "the missing USDC": quote route, `llms.txt`, `skill.md`, `agent.json`, the agent script, README, [docs/UNISWAP.md](docs/UNISWAP.md), the landing ("Rather pay in ETH?") | Every description matches the new behaviour |
+| [docs/VIDEO.md](docs/VIDEO.md): new shot H7, "Your submissions" with one accepted and one declined review, opened to the feedback; an optional script line; setup now uses the two reviews already paid from the artist wallet | The artist's side of a decision, on camera |
+
+Verified locally against Base Sepolia: wallet `0x9473…d2A7`, holding 15 USDC, gets `needed: true`, a 2 USDC
+swap for about 0.00064 ETH, to the Universal Router.
+
 ## Artists can follow every submission they paid for
 
 Reported by the project owner on 2026-12-05: after paying, the receipt on screen was the only way to see a

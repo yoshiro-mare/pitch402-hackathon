@@ -151,9 +151,9 @@ GET ${base}/api/v1/playlists/demo/quote?next=1
 The response carries next_action.url. POST to it with { "track_uri", "ai_usage" }.
 Without a payment it answers HTTP 402 with x402 requirements; pay and retry.
 
-Holding ETH instead of USDC? Add &pay_with=ETH&payer=0x<your wallet> to the
-quote. payment.funding then carries a ready Uniswap swap (Trading API, exact
-output) that puts the missing USDC in that wallet. Send it, wait for it, then
+Paying in ETH? Add &pay_with=ETH&payer=0x<your wallet> to the quote.
+payment.funding then carries a ready Uniswap swap (exact output) that puts
+exactly the price in USDC in that wallet, whatever USDC it already holds. Send it, wait for it, then
 pay the 402 as usual. The review stays priced and escrowed in USDC.
 
 ## What paying does

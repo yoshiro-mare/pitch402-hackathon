@@ -14,6 +14,8 @@ not "How it works".
 | **Uniswap, curators paid in ETH or WETH.** A "Get paid in" setting on `/curator`. The swap happens in the same transaction as the decision; the 10% fee and refunds stay USDC | One new line in "How it works", shots H3 and H7 |
 | **Escrow moved to PitchEscrow v4** `0x2997…5997`. v3 `0x36fC…596b` is retired | Show v4 on Basescan. The v3 receipts still work as history |
 | **The demo playlist is set to "Get paid in: ETH"** | An accept you record now pays the curator in ETH. That's the Uniswap shot, so leave it on |
+| **Pay with ETH on the pitch form** (step 04). Choosing ETH always swaps the full price, whatever USDC the wallet holds | Shot H2 records it in the page, from your own wallet |
+| **"Your submissions"** under the pitch form: every review a wallet paid for, with its status; click one to open its receipt | New shot H7, and an optional script line |
 | **Landing hero** is now two full-width lines: "Get your music heard. / Promote it with transparency." The comparison claims sit on separate lines | Only the look of S1 |
 
 ---
@@ -54,10 +56,11 @@ refund.
 **How it works** (screen, about 45 s)
 
 You pick a playlist and pay the curator's price: two USDC by default.
-*New:* Only hold ETH? Uniswap swaps it into exactly the price before you pay.
+*New:* Rather pay in ETH? Uniswap swaps it into exactly the price before you pay.
 The curator has seventy-two hours.
 If they accept, the track is added to their playlist automatically.
 If they decline, you get the feedback.
+*Optional:* Every track you pitch stays in one list, tied to your wallet.
 If they say nothing, your money comes back in USDC, not credits.
 The curator keeps ninety percent, and Pitch402 takes ten, visible onchain.
 *New:* And curators choose how they're paid: USDC, or ETH through Uniswap, in the same transaction as
@@ -74,18 +77,20 @@ Pitch your track. Get a real answer. No answer, your money back.
 
 ## Before you record
 
-1. **Two fresh reviews waiting.** Run `npm run agent:buy` twice (check the agent wallet has testnet USDC
-   first). You'll accept one and decline the other on camera.
+1. **Two reviews waiting, paid from your artist wallet.** You already have them: "Sangre y Camino" and
+   "Mente Solar", paid from `0x9473…d2A7`, in review until Dec 8. The curator accepts one and declines
+   the other on camera (H5, H6); "Your submissions" then shows both results (H7). Need fresh ones?
+   Pitch again from the same wallet. The agent (`npm run agent:buy`) is only needed for the close (C1).
 2. **Leave "Get paid in" on ETH** for the demo playlist. The accept then shows the Uniswap payout on
    Basescan. Switch it to USDC only if you want a plain "1.8 USDC" transfer instead.
-3. **An empty wallet address for the ETH quote.** Any brand-new address with 0 USDC works; generate one
-   with `node -e "console.log(require('viem/accounts').privateKeyToAddress(require('viem/accounts').generatePrivateKey()))"`
-   (the key is thrown away; you only need the address). Well-known addresses like `0x…dEaD` already hold
-   USDC and answer "no swap needed".
-4. **Sign in to `/curator`** with the demo curator wallet.
-5. **Browser:** fresh profile, bookmarks bar hidden, zoom 125%, 1920×1080. A JSON viewer extension makes
+3. **A wallet with test ETH for the ETH payment.** Choosing ETH now always swaps the whole price, even if
+   the wallet also holds USDC, so your artist wallet `0x9473…d2A7` works (it has 0.1 test ETH). One swap
+   costs about 0.00065 ETH plus gas.
+4. **Don't decide the two reviews before recording**: H5 and H6 need them still in review.
+5. **Sign in to `/curator`** with the demo curator wallet.
+6. **Browser:** fresh profile, bookmarks bar hidden, zoom 125%, 1920×1080. A JSON viewer extension makes
    the API shots readable.
-6. **Recording:** each shot about 10 s longer than its line. Slow scrolls; keep the mouse still when not
+7. **Recording:** each shot about 10 s longer than its line. Slow scrolls; keep the mouse still when not
    clicking.
 
 ## Shot list
@@ -107,13 +112,14 @@ Pitch your track. Get a real answer. No answer, your money back.
 | # | Record | Over the line |
 |---|---|---|
 | H1 | Landing → Pitch portal: choose the playlist; the price shows 2 USDC | "You pick a playlist and pay…" |
-| H2 | **Uniswap, pay with ETH.** On the landing's pitch form, step 04 "Pay with": pick **ETH**, then press "Swap … ETH, then pay". The wallet first confirms the swap (a transaction), then signs the USDC payment. Use a wallet with test ETH and **no USDC**, or no swap is needed. Then open the "Uniswap swap ↗" link on Basescan. Backup if anything fails: the live swap from 2026-12-05, <https://sepolia.basescan.org/tx/0xf45992b99252cb5c5759ed8eb3e012ca2069a6887b2ce93e91646f35cee0d3ff> | "Only hold ETH? Uniswap swaps it…" |
+| H2 | **Uniswap, pay with ETH.** On the landing's pitch form, step 04 "Pay with": pick **ETH**; the panel shows "Uniswap swaps about 0.00065 ETH into 2 USDC first", and the button reads "Swap … ETH, then pay". Press it: the wallet first confirms the swap (a transaction), then signs the USDC payment. Then open the "Uniswap swap ↗" link on Basescan. Backup if anything fails: the live swap from 2026-12-05, <https://sepolia.basescan.org/tx/0xf45992b99252cb5c5759ed8eb3e012ca2069a6887b2ce93e91646f35cee0d3ff> | "Rather pay in ETH? Uniswap swaps it…" |
 | H3 | `/curator`, your playlist card: open the **"Get paid in"** select and show ETH, with the note under it ("swapped on Uniswap… paid in USDC instead") | Use under the new curator line, or as b-roll |
 | H4 | `/curator`: the waiting review card with its clock and "You get, either way" | "The curator has seventy-two hours" |
 | H5 | Accept the first review with a short note → the confirmation. Then refresh the Spotify playlist so the track appears | "If they accept…" |
 | H6 | Decline the second review: type slowly so the word counter passes 20, then submit | "If they decline, you get the feedback" |
-| H7 | Basescan, the accept from H5 (or the earlier one: <https://sepolia.basescan.org/tx/0x67f62b26d378638feb5bcbab0fb62df8cc1680a3d31edc522e7a66f854442171>), **Logs** tab: `ReviewDecided` with 1.8 USDC curator / 0.2 fee, then `CuratorPaidInToken` with the ETH paid out | "The curator keeps ninety percent…" and the new curator line |
-| H8 | The landing's live counters, or the v4 contract: <https://sepolia.basescan.org/address/0x299746f107AB720EF2409fD413AC349Bf9D65997> | "Every payment is public…" |
+| H7 | **The artist's side: "Your submissions".** Back on the landing as the artist (wallet connected, or paste `0x9473…d2A7`), scroll under the pitch form to "Your submissions": every track this wallet pitched, with status chips, one **Accepted**, one **Declined · feedback**, any others **In review**. Click the declined one: its full receipt opens above with the curator's feedback | "If they decline, you get the feedback" (and the optional "Every track you pitch…") |
+| H8 | Basescan, the accept from H5 (or the earlier one: <https://sepolia.basescan.org/tx/0x67f62b26d378638feb5bcbab0fb62df8cc1680a3d31edc522e7a66f854442171>), **Logs** tab: `ReviewDecided` with 1.8 USDC curator / 0.2 fee, then `CuratorPaidInToken` with the ETH paid out | "The curator keeps ninety percent…" and the new curator line |
+| H9 | The landing's live counters, or the v4 contract: <https://sepolia.basescan.org/address/0x299746f107AB720EF2409fD413AC349Bf9D65997> | "Every payment is public…" |
 
 The refund on silence has no screen, because it takes 72 hours. Use motion graphics there (below).
 

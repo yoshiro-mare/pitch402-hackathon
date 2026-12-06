@@ -5,9 +5,9 @@
  *   node --env-file=.env.local agent/buy-spot.ts --playlist demo --ai-usage assisted --track <uri>
  *   node --env-file=.env.local agent/buy-spot.ts --pay-with ETH --track <uri>
  *
- * --pay-with ETH: the wallet holds ETH, not (enough) USDC. The quote then
- * carries a Uniswap swap (Trading API, exact output) that puts the missing
- * USDC in this wallet; the agent sends it, waits for it, and pays the 402 as
+ * --pay-with ETH: pay in ETH. The quote then carries a Uniswap swap (exact
+ * output) that puts exactly the price in USDC in this wallet, whatever USDC it
+ * already holds; the agent sends it, waits for it, and pays the 402 as
  * usual. The review is still priced and escrowed in USDC.
  *
  * What it buys is a review, not a placement: within the deadline the curator
@@ -99,7 +99,7 @@ async function main() {
 
   const privy = privyClient()
 
-  // Step 1b (optional): fund. Swap ETH into the exact missing USDC through Uniswap.
+  // Step 1b (optional): fund. Swap ETH into exactly the price in USDC through Uniswap.
   if (payWith) await fundWithUniswap(privy, walletId, quote.payment?.funding)
 
   // Step 2: pay. wrapFetchWithPayment does the 402 dance — the first request
