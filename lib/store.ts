@@ -607,6 +607,13 @@ const memory = {
     return [...state.receipts.values()].filter((r) => playlistIds.includes(r.playlistId))
   },
 
+  async listByPayer(wallet: string): Promise<Receipt[]> {
+    const w = wallet.toLowerCase()
+    return [...state.receipts.values()]
+      .filter((r) => r.payer?.toLowerCase() === w)
+      .sort((a, b) => Date.parse(b.addedAt) - Date.parse(a.addedAt))
+  },
+
   async setPlacement(playlistId: string, receiptId: string, placement: Placement): Promise<void> {
     const playlist = state.playlists.get(playlistId)
     const sold = playlist?.sold.find((s) => s.receiptId === receiptId)
@@ -1145,6 +1152,19 @@ const postgres = {
     return (data ?? []).map((row) => toReceipt(row as SpotRow))
   },
 
+  async listByPayer(wallet: string): Promise<Receipt[]> {
+    // ilike without wildcards is a case-insensitive equals: payers are stored
+    // checksummed, people paste lowercase. A hex address holds no % or _.
+    const { data, error } = await db()
+      .from('spots')
+      .select('*')
+      .ilike('payer', wallet)
+      .order('added_at', { ascending: false })
+      .limit(200)
+    if (error) throw new Error(`listByPayer: ${error.message}`)
+    return (data ?? []).map((row) => toReceipt(row as SpotRow))
+  },
+
   async attachSpotifyPlaylist(playlistId: string, meta: SpotifyPlaylistMeta): Promise<Playlist | null> {
     const { error } = await db()
       .from('playlists')
@@ -1356,6 +1376,12 @@ export const claimPlaylist = (id: string, curatorId: string, curatorWallet: stri
 
 /** Every submission on these playlists, newest first. */
 export const listSubmissions = (playlistIds: string[]): Promise<Receipt[]> => backend().listSubmissions(playlistIds)
+
+/**
+ * Every review a wallet paid for, newest first. Matched on the settled payer
+ * (who signed the USDC payment), not the self-declared buyer field.
+ */
+export const listByPayer = (wallet: string): Promise<Receipt[]> => backend().listByPayer(wallet)
 
 /** Record the outcome of a Spotify write against the sale. */
 export const setPlacement = (playlistId: string, receiptId: string, placement: Placement): Promise<void> =>

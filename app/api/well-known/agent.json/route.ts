@@ -112,6 +112,11 @@ export async function GET(req: NextRequest) {
       },
       {
         method: 'GET',
+        path: '/api/v1/submissions?payer=0x...',
+        description: 'Every review this wallet paid for, newest first, each in the same shape as GET /api/v1/submissions/{id}.',
+      },
+      {
+        method: 'GET',
         path: '/api/v1/submissions/{id}',
         description: 'Submission status, decision and feedback, deadline, and every escrow transaction. /api/v1/receipts/{id} is an alias.',
       },

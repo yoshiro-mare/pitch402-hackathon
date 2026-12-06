@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { Hex } from 'viem'
 import { EXPLORER, connect, ethBalance, explain, injected, payingFetch, sendFundingSwap, settlementTx, usdcBalance, WalletError, type FundingTx } from './wallet'
 import HandToAgent from './HandToAgent'
+import MySubmissions from './MySubmissions'
 import ReceiptCard, { type ReceiptData } from './ReceiptCard'
 import { MAX_W } from './theme'
 import {
@@ -160,6 +161,8 @@ export default function Demo() {
   const [eth, setEth] = useState<number | null>(null)
   const [swapping, setSwapping] = useState(false)
   const [swapTx, setSwapTx] = useState<string | null>(null)
+  /** Bumped after each purchase so "Your submissions" reloads. */
+  const [paidCount, setPaidCount] = useState(0)
   const hasWallet = typeof window !== 'undefined' && injected() !== null
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -358,6 +361,7 @@ export default function Demo() {
         await requote()
       } else {
         setReceipt(data)
+        setPaidCount((n) => n + 1)
         // Settlement runs after the response, so the hash is in this header and
         // the receipt's own `settled` flag is still false at this instant.
         setTx(settlementTx(res))
@@ -672,7 +676,20 @@ export default function Demo() {
 
       {error && <Notice tone="bad">{error}</Notice>}
 
-      {receipt && <ReceiptCard initial={receipt} tx={tx} wallet={wallet} />}
+      <div id="receipt" style={{ scrollMarginTop: 16 }}>
+        {receipt && <ReceiptCard key={receipt.submission_id} initial={receipt} tx={tx} wallet={wallet} />}
+      </div>
+
+      <MySubmissions
+        wallet={wallet}
+        refreshKey={paidCount}
+        onOpen={(r) => {
+          setReceipt(r)
+          setTx(r.payment?.transaction ?? null)
+          setChallenge(null)
+          requestAnimationFrame(() => document.getElementById('receipt')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+        }}
+      />
 
       {challenge && (
         <Panel style={{ marginTop: 16 }}>

@@ -34,6 +34,7 @@ Legacy statuses (v2 placed/rejected/completed, v1 legacy) are history; keep them
 - GET /api/v1/playlists/:id
 - GET /api/v1/playlists/:id/quote?spot=N or ?next=1
 - POST /api/v1/playlists/:id/spots/:n   (x402 gated)
+- GET /api/v1/submissions?payer=0x…   (every review a wallet paid for)
 - GET /api/v1/submissions/:id   (receipts/:id is an alias)
 - POST /api/v1/submissions/:id/accept | reject | cancel   (curator)
 - POST /api/v1/submissions/:id/rate   (paying wallet, signed)

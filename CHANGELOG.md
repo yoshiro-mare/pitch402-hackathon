@@ -10,6 +10,21 @@ Written for: judges and reviewers of the Pitch402 submission.
 | Console, `/agents`, quote, `/llms.txt` and `/.well-known/agent.json` list Base Sepolia only; `?network=hsk-testnet` now returns `400 invalid_network` | One source of truth: everything reads the network list from config |
 | HashKey text dropped from README, docs/TECH.md, CLAUDE.md and the API smoke test | No claims about a network we do not offer |
 
+## Artists can follow every submission they paid for
+
+Reported by the project owner on 2026-12-05: after paying, the receipt on screen was the only way to see a
+review; a second track, or a page reload, lost it.
+
+| Change | Why |
+|---|---|
+| `GET /api/v1/submissions?payer=0x…` ([route](app/api/v1/submissions/route.ts), `listByPayer` in [lib/store.ts](lib/store.ts)): every review that wallet paid for, newest first, each in the same shape as `GET /submissions/{id}` | One call for an artist or an agent that lost an id. Matched on the settled `payer` (the wallet that signed the payment), case-insensitive, not the self-declared `buyer` field, so nobody can fill someone else's list |
+| No sign-in | The payer, amounts and escrow transactions are public onchain, and each submission is already public by id. The list adds nothing that wasn't readable |
+| "Your submissions" panel under the pitch form ([app/MySubmissions.tsx](app/MySubmissions.tsx)): fills in from the connected wallet, or paste any address; status, playlist, price, deadline or decision date; "Open" shows the full receipt above it. Reloads after each purchase | The artist's dashboard, without accounts |
+| Listed in `llms.txt`, `skill.md`, `agent.json`, README and CLAUDE.md | Agents learn it where they learn the rest |
+
+Verified against production data: wallet `0x9473…d2A7` lists its 3 reviews (2 in review, 1 v2 placement),
+lowercase input included; `?payer=bad` answers `400 invalid_payer`, no payer `400 payer_required`.
+
 ## Pitch portal: pay with ETH from a browser wallet
 
 | Change | Why |

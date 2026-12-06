@@ -126,6 +126,7 @@ const res = await wrapFetchWithPayment(fetch, client)('<next_action.url>', {
 ## 4. After paying
 
 Poll \`GET ${base}/api/v1/submissions/{id}\` (no more than every few minutes).
+Lost the id? \`GET ${base}/api/v1/submissions?payer=<your wallet>\` lists every review that wallet paid for.
 \`status\`:
 
 - \`pending_review\`: waiting for the curator

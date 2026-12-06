@@ -119,6 +119,7 @@ Default network is base-sepolia. USDC has 6 decimals.
 - GET ${base}/api/v1/playlists/{id}/quote?next=1
 - GET ${base}/api/v1/curators/{id}
 - POST ${base}/api/v1/playlists/{id}/spots/{n}      (x402 gated; n = slot from the quote)
+- GET ${base}/api/v1/submissions?payer=0x...     (every review a wallet paid for, newest first)
 - GET ${base}/api/v1/submissions/{id}
 - POST ${base}/api/v1/submissions/{id}/rate         (paying wallet: rate the feedback 1-5, signed)
 - POST ${base}/api/v1/submissions/{id}/complain     (paying wallet: report a bad review, signed, within ${COMPLAINTS.windowDays} days)

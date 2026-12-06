@@ -204,6 +204,7 @@ transaction.
 | `GET /api/v1/playlists/:id` | Playlist, price, genres, AI policy, vetting, curator record, cycle |
 | `GET /api/v1/playlists/:id/quote?next=1` | Price of one review and where to pay |
 | `POST /api/v1/playlists/:id/spots/:n` | Buy a review, x402 gated. Body `{ track_uri, ai_usage }` |
+| `GET /api/v1/submissions?payer=0x…` | Every review a wallet paid for, newest first: how an artist or agent follows all its pitches |
 | `GET /api/v1/submissions/:id` | Status, decision, feedback hash, escrow transactions, Spotify write, kept check |
 | `POST /api/v1/submissions/:id/rate` | The paying wallet rates the feedback, signed |
 | `POST /api/v1/submissions/:id/accept`, `/reject`, `/cancel` | Curator only |
