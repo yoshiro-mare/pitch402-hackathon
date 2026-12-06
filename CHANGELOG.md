@@ -2,6 +2,13 @@
 
 Written for: judges and reviewers of the Pitch402 submission.
 
+## Landing mentions Uniswap
+
+| Change | Why |
+|---|---|
+| Pricing section: "Only hold ETH? Uniswap swaps it into exactly the price before you pay. Curators can be paid in ETH too, swapped on Uniswap in the same transaction as their decision. The fee and refunds stay in USDC." with a link to [docs/UNISWAP.md](docs/UNISWAP.md) | The video now shows Uniswap; a judge arriving from it should find it on the site, next to the price it changes |
+| Agents step 02 adds `pay_with=ETH` on the quote | Where an agent reads how to pay |
+
 ## Demo video script updated for Uniswap and escrow v4
 
 | Change | Why |

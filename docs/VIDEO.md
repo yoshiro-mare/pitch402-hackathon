@@ -100,7 +100,7 @@ Pitch your track. Get a real answer. No answer, your money back.
 | S2 | The receipt card in the hero: accepted track, the curator's note, "feedback hash matches the payout transaction" | "A yes puts your track on…" |
 | S3 | The Spotify playlist with the accepted track: <https://open.spotify.com/playlist/5f27qQ2YtUAs0ucq1Mls7B> | "…their own Spotify playlist" |
 | S4 | A decline's feedback: <https://pitch402-hackathon.vercel.app/api/v1/submissions/rcpt_a851f1bdb24242aa93cc14c304031214>, zoomed on the feedback text | "A no comes with at least twenty words" |
-| S5 | The 90 / 10 split figure on the landing | "The curator is paid the same" |
+| S5 | The 90 / 10 split figure on the landing (the Uniswap line sits just left of it, under the price; good b-roll for the two Uniswap lines too) | "The curator is paid the same" |
 
 **How it works**
 
