@@ -2,8 +2,8 @@
 
 [![CI](https://github.com/yoshiro-mare/pitch402-hackathon/actions/workflows/ci.yml/badge.svg)](https://github.com/yoshiro-mare/pitch402-hackathon/actions/workflows/ci.yml)
 
-**Paid playlist pitching that an artist's AI agent can complete on its own: pay a curator for a review,
-get a decision with reasons, and, if the curator says yes, the track lands on their Spotify playlist.**
+**Pay a Spotify curator for honest feedback on your track, and let your AI agent do it on its own. If the
+curator likes it, they add it to their playlist. The payment buys the feedback, never the playlist spot.**
 
 Live on Base Sepolia: <https://pitch402-hackathon.vercel.app> · for agents:
 [`/llms.txt`](https://pitch402-hackathon.vercel.app/llms.txt) ·

@@ -29,7 +29,7 @@ export async function GET(req: NextRequest) {
   return json({
     name: 'Pitch402',
     description:
-      'Agent-native playlist pitching. An artist or their agent pays a curator for a review with USDC over x402. The curator accepts (the track is added to their own Spotify playlist) or declines with written feedback, and is paid either way. No decision in time refunds the artist in full.',
+      'Agent-native paid feedback from Spotify curators. The payment buys the review, never the playlist spot. An artist or their agent pays a curator for a review with USDC over x402. The curator accepts (the track is added to their own Spotify playlist) or declines with written feedback, and is paid either way. No decision in time refunds the artist in full.',
     version: '3.0.0',
     url: base,
     documentation: `${base}/llms.txt`,

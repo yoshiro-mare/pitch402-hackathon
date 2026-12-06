@@ -34,7 +34,8 @@ export async function GET(req: NextRequest) {
 
   const body = `# Pitch402
 
-Agent-native playlist pitching on Base + x402 + Spotify.
+Agent-native paid feedback from Spotify curators, on Base + x402. The payment buys the
+review, never the playlist spot: if the curator likes the track, they add it to their playlist.
 
 An artist, or the agent working for them, pays a playlist curator for a REVIEW
 with USDC over x402. The money is held in the PitchEscrow contract on Base

@@ -28,8 +28,8 @@ const mono = localFont({
 })
 
 export const metadata: Metadata = {
-  title: 'Pitch402 — agentic playlist pitching',
-  description: 'Agent-native paid playlist pitching on Base + x402 + Spotify.',
+  title: 'Pitch402 — honest feedback from Spotify curators',
+  description: 'Pay a Spotify curator for honest feedback on your track, by you or your AI agent. If they like it, they add it to their playlist. The payment buys the feedback, never the spot.',
 }
 
 export default function RootLayout({ children }: { children: ReactNode }) {

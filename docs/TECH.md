@@ -2,7 +2,8 @@
 
 Written for: judges and engineers reviewing the Pitch402 submission.
 
-Pitch402 is paid playlist pitching an AI agent can complete on its own. An artist's agent pays a
+Pitch402 lets an AI agent pay a Spotify curator for honest feedback on a track; the payment buys the
+review, never the playlist spot. An artist's agent pays a
 curator for a **review** with USDC over x402 on Base Sepolia. The money sits in the PitchEscrow contract.
 Within 72 hours the curator accepts (the track is added to their own Spotify playlist) or declines with
 written feedback; either way they are paid, and the feedback's hash goes onchain with the payout.

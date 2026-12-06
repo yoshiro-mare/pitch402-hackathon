@@ -1,6 +1,7 @@
 # Pitch402
 
-Agent-native paid playlist pitching on Base + x402 + Spotify.
+Agent-native paid feedback from Spotify curators on Base + x402. The payment buys the review,
+never the playlist spot; if the curator likes the track, they add it to their playlist.
 Hackathon project in AEG_HACKATHON.
 
 ## Product
