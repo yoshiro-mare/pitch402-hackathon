@@ -22,7 +22,7 @@ import Image from 'next/image'
 
 import HeroReceipt from './HeroReceipt'
 import { ACCENT, BG, DIM, GUTTER, INK, LINE, LINE_2, MAX_W, MONO, MUTED, MUTED_2, PANEL, PANEL_2 } from './theme'
-import { ListingFacts, TrustFacts, UIStyles, usd, type CuratorTrust, type Listing } from './ui'
+import { UIStyles, usd, type CuratorTrust, type Listing } from './ui'
 
 const API = '/api/v1/playlists/demo'
 const STATS = '/api/v1/stats'
@@ -302,17 +302,6 @@ export default function Landing() {
             title="See the real record."
             body="Acceptance rate, response time, how useful artists found the feedback, and whether accepted tracks stayed on the playlist. Every payment links to its transaction."
           />
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(300px,1fr))', gap: 12, marginTop: 12 }}>
-          <div className="band">
-            <span style={{ font: `10px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>This playlist</span>
-            {inv.known ? <ListingFacts listing={inv.listing} /> : <span style={{ color: MUTED }}>—</span>}
-          </div>
-          <div className="band">
-            <span style={{ font: `10px ${MONO}`, letterSpacing: '0.14em', textTransform: 'uppercase', color: MUTED }}>Its curator&rsquo;s record</span>
-            {inv.trust ? <TrustFacts trust={inv.trust} /> : <span style={{ color: MUTED }}>—</span>}
-          </div>
         </div>
 
         {stats && <LiveCounters stats={stats} />}
