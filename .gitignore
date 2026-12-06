@@ -16,3 +16,9 @@ next-env.d.ts
 # Claude Code workspace config: local tooling, not part of the product
 .claude/
 .DS_Store
+
+# Local working notes: demo-video script and edit sheet, local MCP setup. Kept on disk, not published.
+docs/VIDEO.md
+docs/VIDEO-CUT.md
+docs/MCP.md
+.mcp.json

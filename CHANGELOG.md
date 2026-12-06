@@ -10,7 +10,6 @@ which Spotify forbids. Pitch402 sells a curator's feedback; adding the track is 
 | Change | Why |
 |---|---|
 | README headline, CLAUDE.md, page title and description ([app/layout.tsx](app/layout.tsx)), `llms.txt`, `agent.json`, docs/TECH.md now say "paid feedback from Spotify curators… the payment buys the review, never the playlist spot" | The first line a judge, a link preview or an agent reads should describe what is sold: the review |
-| [docs/VIDEO.md](docs/VIDEO.md): voiceover says "pay for their feedback", "if they like it, they add it", "you pay for the feedback, never for the spot"; shot cues follow; a claim rule on what is sold | The video is the first thing most judges see |
 
 ## HashKey Chain Testnet removed; Base Sepolia only
 
@@ -71,7 +70,6 @@ Decided with the project owner on 2026-12-05.
 |---|---|
 | `pay_with=ETH` now always swaps the **whole** price into USDC, whatever USDC the wallet already holds. `needed` is always `true`; `usdc_balance_atomic` is still reported ([lib/uniswap.ts](lib/uniswap.ts) `fundingPlan`). Same for the pitch form and `agent:buy --pay-with ETH` | Choosing ETH should mean paying in ETH. Before, a wallet holding USDC got "no swap needed" and paid in USDC, which surprised the owner in a live test |
 | Wording updated where it said "the missing USDC": quote route, `llms.txt`, `skill.md`, `agent.json`, the agent script, README, [docs/UNISWAP.md](docs/UNISWAP.md), the landing ("Rather pay in ETH?") | Every description matches the new behaviour |
-| [docs/VIDEO.md](docs/VIDEO.md): new shot H7, "Your submissions" with one accepted and one declined review, opened to the feedback; an optional script line; setup now uses the two reviews already paid from the artist wallet | The artist's side of a decision, on camera |
 
 Verified locally against Base Sepolia: wallet `0x9473…d2A7`, holding 15 USDC, gets `needed: true`, a 2 USDC
 swap for about 0.00064 ETH, to the Universal Router.
@@ -110,7 +108,6 @@ lowercase input included; `?payer=bad` answers `400 invalid_payer`, no payer `40
 
 | Change | Why |
 |---|---|
-| [docs/VIDEO.md](docs/VIDEO.md) now holds the project owner's own script (corrected), with two new lines: pay with ETH through Uniswap, and curators paid in ETH in the same transaction as their decision | The previous script predated the Uniswap work and was too technical for the video |
 | New shot list: the live `pay_with=ETH` quote and swap, the "Get paid in" select, `ReviewDecided` then `CuratorPaidInToken` on Basescan, the v4 contract | Every shot is something real on Base Sepolia; the demo playlist already pays in ETH |
 | Motion graphics brief and claim rules (Groover only, "ETH" not "any token", no ETH amounts read aloud) | The graphics are made in a separate chat and must not contradict the product |
 
@@ -221,7 +218,6 @@ curators and handle bad reviews (sources linked on the landing page):
 | Landing and README: "Why agents need this": no account, proof of what was bought, refunds without trust, choice by data | Judges should see why this matters for agent markets, not only that an agent can call it. Each point maps to something the API or the contract already does |
 | Landing hero: "Get your music heard and promote it with transparency." and "Pitch your music to a curator. A good review puts your track on their Spotify playlist…" | The user's copy: lead with what the artist does, and with transparency, the thing credits marketplaces can't show |
 | Curator desk: a setup guide at the top (sign in, open a playlist, connect Spotify, set price/genres/AI policy, optional agent key), ticked from the API. Connect Spotify has its button there, and takes an existing Spotify playlist link (`spotify_playlist_id`) or creates one. The sign-in page lists the same four steps | Connecting Spotify was only a small button on each playlist card after sign-in, so a new curator could miss it, and then no accepted track can be added. The API already accepted an existing playlist, but the page only offered a new one. The guide says plainly that no Spotify API key is needed, and that on testnet Spotify only lets approved accounts connect |
-| `docs/VIDEO.md` rewritten for the new demo: hero line, credits vs USDC and ~50% vs 90%, a curator-setup chapter (connect their own Spotify), a "why agents" chapter, and the shots to prepare | The new video should show what the site now says, and that tracks land on each curator's own playlist, not ours |
 | **Complaint UI**: "Report this review" on the receipt, only for the paying wallet, with the reasons, the "disagreeing is not a reason" warning and the ruling once made; complaint pills, counts and a suspension banner on `/curator`; the Pitch portal turns paying off for a suspended curator; `duplicate_feedback` shows inline and keeps the curator's text | Everything the API added is usable without curl |
 | Tests: duplicate detection and complaint signatures in `test:feedback`; complaint counts, the 90-day suspension rule and platform stats in `test:trust`; endpoint refusals in `test:api`. The file/rule cycle was also run once against Base Sepolia: a stranger's signature, a wrong reason and an 8-day-old decision refused; a refund tx that pays the escrow instead of the payer, or one atomic unit short, refused; a real USDC transfer to the payer upheld | Pure rules are unit-tested; the API suite checks a stranger's signature is refused on a real decided review, writing nothing |
 
