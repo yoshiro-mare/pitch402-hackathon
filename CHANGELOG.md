@@ -10,6 +10,7 @@ which Spotify forbids. Pitch402 sells a curator's feedback; adding the track is 
 | Change | Why |
 |---|---|
 | README headline, CLAUDE.md, page title and description ([app/layout.tsx](app/layout.tsx)), `llms.txt`, `agent.json`, docs/TECH.md now say "paid feedback from Spotify curators… the payment buys the review, never the playlist spot" | The first line a judge, a link preview or an agent reads should describe what is sold: the review |
+| [docs/VIDEO.md](docs/VIDEO.md): voiceover says "pay for their feedback", "if they like it, they add it", "you pay for the feedback, never for the spot"; shot cues follow; a claim rule on what is sold | The video is the first thing most judges see |
 
 ## HashKey Chain Testnet removed; Base Sepolia only
 
