@@ -141,7 +141,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       resolvedNetwork.error === 'conflict' ? 'network_conflict' : 'invalid_network',
       resolvedNetwork.error === 'conflict'
         ? 'network in the query string and the body disagree'
-        : 'network must be one of base-sepolia, hsk-testnet',
+        : 'network must be base-sepolia',
       { got: resolvedNetwork.got },
     )
   }

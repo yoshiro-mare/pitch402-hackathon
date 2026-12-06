@@ -375,11 +375,7 @@ No AI was used.`}</pre>
           </tbody>
         </table>
         <p style={S.p}>
-          {live.map((n) => n.name).join(', ')} {live.length === 1 ? 'is' : 'are'} the only{' '}
-          {live.length === 1 ? 'network' : 'networks'} a review can actually be bought on. The others
-          are advertised for coverage; selecting one returns 402{' '}
-          <Code>settlement_unavailable_on_network</Code> rather than payment requirements nobody can
-          settle.
+          Reviews are bought and settled on {live.map((n) => n.name).join(', ')}.
         </p>
       </section>
 

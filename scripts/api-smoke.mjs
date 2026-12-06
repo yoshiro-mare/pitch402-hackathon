@@ -90,8 +90,6 @@ check('x402 asset is Base Sepolia USDC', accept?.asset?.toLowerCase() === '0x036
 
 check('malformed track is refused before payment', (await buy(51, '', { track_uri: 'not a track' })).status === 400)
 check('an unknown ai_usage is refused before payment', (await buy(53, '', { track_uri: TRACK, ai_usage: 'robots' })).status === 400)
-const hsk = await buy(52, '?network=hsk-testnet')
-check('HashKey testnet is advertised but not settled', hsk.status === 402 && hsk.body?.error === 'settlement_unavailable_on_network', JSON.stringify(hsk.body).slice(0, 200))
 
 // --- cycles and the waitlist (step 4) ----------------------------------------------
 const info = demo.body?.cycle_info

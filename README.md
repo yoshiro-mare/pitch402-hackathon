@@ -220,7 +220,6 @@ Curator endpoints and sign-in: [docs/CURATORS.md](docs/CURATORS.md). Cycles and 
 | Network | CAIP-2 | Asset | Settlement |
 |---|---|---|---|
 | **Base Sepolia** (default) | `eip155:84532` | USDC `0x036CbD53842c5426634e7929541eC2318f3dCF7e`, verified onchain | Live |
-| HashKey Chain Testnet | `eip155:133` | No verified testnet stablecoin | None. Listed for coverage; a buy selecting it answers `402 settlement_unavailable_on_network` |
 
 No mainnet. No token.
 
@@ -243,7 +242,7 @@ No mainnet. No token.
 - **One real curator so far.** The flow has run end to end on Base Sepolia with real USDC, real escrow
   and real Spotify writes, but the demo playlist belongs to the project. Recruiting curators is the next
   step, and Spotify's Development Mode caps connected curators at 5 until extended quota is granted.
-- **Testnet only.** Base Sepolia USDC. HashKey Chain Testnet is listed, not settled.
+- **Testnet only.** Base Sepolia USDC.
 - **Uniswap on testnet is thin.** Swaps use the one Base Sepolia pool with real depth (v3 USDC/WETH
   0.3%), and only ETH and WETH are offered. Uniswap's Trading API did not route Base Sepolia when we
   built this, so the swaps are built from Uniswap's onchain contracts instead

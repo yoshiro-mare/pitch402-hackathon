@@ -91,7 +91,7 @@ export const DEFAULT_PRICING: Pricing = { reviewPrice: DEFAULT_REVIEW_PRICE }
 export const MAX_REVIEW_PRICE_USDC = 10_000
 
 /** Testnets only. Never mainnet while building. */
-export type NetworkId = 'base-sepolia' | 'hsk-testnet'
+export type NetworkId = 'base-sepolia'
 
 export type NetworkConfig = {
   id: NetworkId
@@ -147,37 +147,6 @@ export const NETWORKS: Record<NetworkId, NetworkConfig> = {
       decimals: USDC_DECIMALS,
       verified: true,
       eip712: { name: 'USDC', version: '2' },
-    },
-  },
-  'hsk-testnet': {
-    id: 'hsk-testnet',
-    name: 'HashKey Chain Testnet',
-    chain: 'eip155:133',
-    chainId: 133,
-    rpc: 'https://testnet.hsk.xyz',
-    explorer: 'https://testnet-explorer.hsk.xyz',
-    nativeCurrency: 'HSK',
-    /**
-     * No facilitator is confirmed for this chain. x402.org/facilitator lists
-     * eip155:84532 and Solana only — checked 2026-09-20 — so we advertise the
-     * network but never claim it will settle there.
-     */
-    facilitator: null,
-    settlement: 'unavailable',
-    asset: {
-      symbol: 'USDC',
-      /**
-       * No testnet stablecoin address verified. Chain id 133 and the RPC were
-       * confirmed live (eth_chainId returned 0x85), but the explorer API was
-       * unreachable and no testnet USDC address could be checked onchain.
-       * Deliberately left null rather than guessed: a wrong token address
-       * loses funds. Mainnet USDC.e is NOT used here — testnets only.
-       */
-      address: null,
-      decimals: USDC_DECIMALS,
-      verified: false,
-      eip712: null,
-      note: 'Asset TBD. No verified testnet stablecoin address on chain 133 yet, so spots cannot be bought on this network.',
     },
   },
 }
@@ -414,7 +383,7 @@ export function isPayoutToken(value: unknown): value is PayoutToken {
 export const DEFAULT_CURATOR_WALLET = process.env.PITCH402_CURATOR_WALLET?.trim() || null
 
 export function isNetworkId(value: string): value is NetworkId {
-  return value === 'base-sepolia' || value === 'hsk-testnet'
+  return value === 'base-sepolia'
 }
 
 export function networkFor(id: NetworkId): NetworkConfig {

@@ -193,7 +193,6 @@ Integration guide: ${base}/agents
 - No guaranteed algorithmic streams.
 - No paid time on a playlist. How long an accepted track stays is the
   curator's choice; Pitch402 records whether it was kept, and moves no money.
-- Settlement on HashKey Chain Testnet. It is listed for coverage only.
 `
 
   return new Response(body, {

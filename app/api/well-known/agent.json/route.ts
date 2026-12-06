@@ -42,7 +42,7 @@ export async function GET(req: NextRequest) {
       decimals: USDC_DECIMALS,
       // Choose with ?network=<id> on a quote, or a "network" field when buying.
       networks: networkSummaries(),
-      note: 'Settlement is live on base-sepolia only. Other networks are advertised for coverage; a buy selecting one returns 402 settlement_unavailable_on_network.',
+      note: 'Settlement is live on base-sepolia.',
     },
     review: {
       model: 'pay_for_review',
@@ -192,7 +192,7 @@ export async function GET(req: NextRequest) {
       description: 'Quote a review on the demo playlist, then POST to the returned next_action.url.',
     },
     honesty: [
-      'Settlement is verified on Base Sepolia only. HashKey Chain Testnet is listed for network coverage; no facilitator is confirmed for it.',
+      'Settlement is verified on Base Sepolia only.',
       'Curator-owned playlists only. Never Spotify editorial playlists.',
       'Payment buys a decision with feedback, never a guaranteed placement. The curator is paid the same to accept or decline.',
       'Reviews with no decision in time, or that the curator passes on, are refunded in full onchain.',

@@ -35,7 +35,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 
   const resolved = resolveNetwork(search.get('network'), undefined)
   if ('error' in resolved) {
-    return error(400, 'invalid_network', 'network must be one of base-sepolia, hsk-testnet', {
+    return error(400, 'invalid_network', 'network must be base-sepolia', {
       got: resolved.got,
     })
   }

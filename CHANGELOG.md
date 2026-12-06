@@ -2,6 +2,14 @@
 
 Written for: judges and reviewers of the Pitch402 submission.
 
+## HashKey Chain Testnet removed; Base Sepolia only
+
+| Change | Why |
+|---|---|
+| `hsk-testnet` deleted from `config/pitch402.config.ts`; `NetworkId` is now `base-sepolia` only | It never settled (no facilitator, no verified stablecoin) and the product does not use it; it was clutter in the console's network step |
+| Console, `/agents`, quote, `/llms.txt` and `/.well-known/agent.json` list Base Sepolia only; `?network=hsk-testnet` now returns `400 invalid_network` | One source of truth: everything reads the network list from config |
+| HashKey text dropped from README, docs/TECH.md, CLAUDE.md and the API smoke test | No claims about a network we do not offer |
+
 ## Landing mentions Uniswap
 
 | Change | Why |

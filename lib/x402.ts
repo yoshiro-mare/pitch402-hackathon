@@ -29,8 +29,7 @@ const pending = (x402.pending ??= new Map<string, string>())
 
 /**
  * Networks x402 can actually charge on: a facilitator exists and we know the
- * asset address. HashKey Chain Testnet is advertised in quotes but has no
- * facilitator, so it is not registered here and no payment is ever claimed.
+ * asset address.
  */
 export function settlementNetworks(): NetworkConfig[] {
   return Object.values(NETWORKS).filter(

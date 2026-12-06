@@ -76,8 +76,8 @@ Product rules and the SubmitHub/Groover benchmark: [REVIEWS.md](REVIEWS.md). Mon
   cycle full, waitlist priority) is never charged.
 - **Every response names the next call.** Quotes, errors and submissions carry `next_action` or
   `actions` URLs, so an agent needs no documentation to proceed.
-- **A network is settleable or labeled, never pretended.** HashKey Chain Testnet is listed with
-  `settlement: unavailable` and a `null` asset rather than a guessed address.
+- **One network, Base Sepolia.** Every quote, buy and receipt is on `eip155:84532`; any other
+  `network` value is refused with `400 invalid_network`.
 
 ## The flow, as an agent sees it
 
