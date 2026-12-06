@@ -20,6 +20,12 @@ which Spotify forbids. Pitch402 sells a curator's feedback; adding the track is 
 | Console, `/agents`, quote, `/llms.txt` and `/.well-known/agent.json` list Base Sepolia only; `?network=hsk-testnet` now returns `400 invalid_network` | One source of truth: everything reads the network list from config |
 | HashKey text dropped from README, docs/TECH.md, CLAUDE.md and the API smoke test | No claims about a network we do not offer |
 
+## Uniswap mark on the landing
+
+| Change | Why |
+|---|---|
+| Uniswap's icon (22px, rounded like an app icon, [public/uniswap-logo.png](public/uniswap-logo.png), from the file the project owner supplied) leads the "Rather pay in ETH?" paragraph under the price | Names the integration where it changes how you pay, small enough not to compete with the headline or the split figure |
+
 ## Closing banner: what Pitch402 sells
 
 | Change | Why |

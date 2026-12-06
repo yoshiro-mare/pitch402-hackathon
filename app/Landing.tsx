@@ -273,6 +273,14 @@ export default function Landing() {
               own transaction. Inside the escrow everything stays USDC.
             */}
             <p style={{ margin: '14px 0 0', fontSize: 16, lineHeight: 1.6, color: MUTED_2, maxWidth: '34em' }}>
+              {/* Uniswap's mark as a small app icon leading the paragraph: names the integration without competing with the headline. */}
+              <Image
+                src="/uniswap-logo.png"
+                alt="Uniswap"
+                width={22}
+                height={22}
+                style={{ display: 'inline-block', verticalAlign: '-5px', marginRight: 10, borderRadius: 6 }}
+              />
               <span style={{ color: INK, fontWeight: 700 }}>Rather pay in ETH?</span> Uniswap swaps it into exactly the price before you pay. Curators can be
               paid in ETH too, swapped on Uniswap in the same transaction as their decision. The fee and refunds stay in USDC.{' '}
               <a className="lnk" href={`${SOURCE}/blob/main/docs/UNISWAP.md`} target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline', textDecorationColor: LINE_2, textUnderlineOffset: 3 }}>
