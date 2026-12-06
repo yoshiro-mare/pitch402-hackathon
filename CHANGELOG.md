@@ -10,6 +10,13 @@ Written for: judges and reviewers of the Pitch402 submission.
 | Console, `/agents`, quote, `/llms.txt` and `/.well-known/agent.json` list Base Sepolia only; `?network=hsk-testnet` now returns `400 invalid_network` | One source of truth: everything reads the network list from config |
 | HashKey text dropped from README, docs/TECH.md, CLAUDE.md and the API smoke test | No claims about a network we do not offer |
 
+## Pitch form: one story when paying with ETH
+
+| Change | Why |
+|---|---|
+| With ETH chosen, the button reads "Connect wallet & pay in ETH", the note under it says "Needs Base Sepolia ETH… confirm the Uniswap swap, then sign", and a connected wallet shows its ETH balance and "You pay about 0.00064 ETH" | The step-04 hint said ETH while the checkout still said "Needs Base Sepolia USDC… no gas" (reported by the project owner) |
+| Step-04 hints rewritten in plain words: "You pay in ETH. Your wallet does two steps…" / "You pay in USDC… signs once" | The old hint was accurate but hard to read |
+
 ## Pay with ETH always swaps; video shot for "Your submissions"
 
 Decided with the project owner on 2026-12-05.

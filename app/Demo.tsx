@@ -545,8 +545,8 @@ export default function Demo() {
             title="Pay with"
             hint={
               payWith === 'ETH'
-                ? 'Your wallet first sends one Uniswap swap that turns ETH into exactly the review price in USDC (gas in ETH), then you sign the USDC payment as usual. The review is still priced, held and refunded in USDC.'
-                : 'USDC on Base Sepolia. You sign an authorization: no ETH, no gas.'
+                ? 'You pay in ETH. Your wallet does two steps: it confirms a Uniswap swap of ETH into the review price (gas in ETH), then signs the payment. The curator’s price, the escrow and any refund stay in USDC.'
+                : 'You pay in USDC on Base Sepolia. Your wallet signs once: no ETH, no gas.'
             }
           >
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -600,7 +600,9 @@ export default function Demo() {
                   : paying
                     ? 'Waiting for your wallet…'
                     : !wallet
-                      ? `Connect wallet & pay — ${selectedTotal}`
+                      ? payWith === 'ETH'
+                        ? `Connect wallet & pay in ETH — ${selectedTotal}`
+                        : `Connect wallet & pay — ${selectedTotal}`
                       : payWith === 'ETH' && funding?.needed && funding.amount_in
                         ? `Swap ${ethShort(funding.amount_in.formatted)} ETH, then pay — ${selectedTotal}`
                         : `Pay for a review — ${selectedTotal}`}
@@ -610,7 +612,7 @@ export default function Demo() {
             {wallet ? (
               <>
                 Paying from <span style={{ color: INK }}>{short(wallet)}</span>
-                {balance !== null && <> · {balance} USDC</>}
+                {payWith === 'USDC' && balance !== null && <> · {balance} USDC</>}
                 {payWith === 'ETH' && eth !== null && <> · {ethShort(String(eth))} ETH</>}
                 {payWith === 'USDC' && balance !== null && amount !== null && balance < Number(amount) && <span style={{ color: WARN }}> · not enough for this review</span>}
                 <br />
@@ -621,7 +623,7 @@ export default function Demo() {
                     <span style={{ color: WARN }}>Paying with ETH is unavailable right now.</span>
                   ) : (
                     <>
-                      Uniswap swaps about {ethShort(funding.amount_in?.formatted ?? '0')} ETH into {Number(funding.usdc_out_atomic) / 1e6} USDC first (testnet price).{' '}
+                      You pay about {ethShort(funding.amount_in?.formatted ?? '0')} ETH (testnet price): your wallet confirms the Uniswap swap into {Number(funding.usdc_out_atomic) / 1e6} USDC, then signs the payment.{' '}
                     </>
                   )
                 ) : (
@@ -639,7 +641,9 @@ export default function Demo() {
                 </button>
               </>
             ) : hasWallet ? (
-              'Needs Base Sepolia USDC. Your wallet asks to switch network, then to sign: no gas, no account, no signup.'
+              payWith === 'ETH'
+                ? 'Needs Base Sepolia ETH. Your wallet asks to switch network, confirm the Uniswap swap, then sign. No account, no signup.'
+                : 'Needs Base Sepolia USDC. Your wallet asks to switch network, then to sign: no gas, no account, no signup.'
             ) : (
               'No browser wallet found. Install MetaMask, Rabby or Rainbow, or pay headlessly with agent/buy-spot.ts.'
             )}
