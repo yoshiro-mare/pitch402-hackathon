@@ -20,6 +20,12 @@ which Spotify forbids. Pitch402 sells a curator's feedback; adding the track is 
 | Console, `/agents`, quote, `/llms.txt` and `/.well-known/agent.json` list Base Sepolia only; `?network=hsk-testnet` now returns `400 invalid_network` | One source of truth: everything reads the network list from config |
 | HashKey text dropped from README, docs/TECH.md, CLAUDE.md and the API smoke test | No claims about a network we do not offer |
 
+## Closing banner: what Pitch402 sells
+
+| Change | Why |
+|---|---|
+| Under "A fair hearing for every track…": "We do not sell streams or Spotify's algorithm. We sell a public, machine-payable review." and "The value: a rail that labels, managers, curators and musicians can reuse to promote music on playlists, with transparency and efficiency." | The project owner's words, for the last screen of the page and the video's close (C2) |
+
 ## Hero receipt: a v4 review
 
 | Change | Why |

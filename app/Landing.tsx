@@ -375,6 +375,14 @@ export default function Landing() {
           <p style={{ margin: 0, fontSize: 'clamp(26px,3.8vw,52px)', lineHeight: 1.05, letterSpacing: '-0.045em', fontWeight: 700, maxWidth: '20em' }}>
             A fair hearing for every track, with a refund when there isn&rsquo;t one.
           </p>
+          {/* What is sold, and why it matters past one artist: the project owner's words, 2026-12-05. */}
+          <p style={{ margin: '28px 0 0', fontSize: 'clamp(17px,1.6vw,21px)', lineHeight: 1.45, letterSpacing: '-0.015em', fontWeight: 600, color: INK, maxWidth: '38em' }}>
+            We do not sell streams or Spotify&rsquo;s algorithm. We sell a public, machine-payable review.
+          </p>
+          <p style={{ margin: '12px 0 0', fontSize: 'clamp(15px,1.3vw,18px)', lineHeight: 1.55, color: MUTED_2, maxWidth: '40em' }}>
+            The value: a rail that labels, managers, curators and musicians can reuse to promote music on playlists, with transparency and
+            efficiency.
+          </p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 36 }}>
             <a className="btn-light" href="#portal" style={{ padding: '16px 26px', fontSize: 15, fontWeight: 700, letterSpacing: '-0.015em' }}>
               Open the Pitch portal
